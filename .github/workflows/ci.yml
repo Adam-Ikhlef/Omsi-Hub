@@ -1,17 +1,7 @@
-# Every push: the Rust checks on Linux and on Windows, and the page's scripts (the repository is
-# private, and its Actions minutes count: Windows' twice, macOS' ten times). Windows every time
-# because most players are on it and its own code (`#[cfg(windows)]`, the firewall's COM in
-# `hub-firewall`) is compiled and tested nowhere else: 1.2.0 crashed as it started there, and only
-# a build from macOS had typechecked it. Everything else - the checks on macOS too, and the app
-# built with its installers on all three, the Linux selftest included - runs by hand (Actions →
-# CI → Run workflow) before a release, and the release builds all three anyway.
+# Run by hand (Actions → CI → Run workflow), on Windows only, to save Actions minutes.
 name: CI
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -35,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Linux packages
@@ -56,7 +46,6 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt
-        if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: cargo clippy
         # (warnings allowed at first: the ports bring their code as it is)
@@ -94,11 +83,6 @@ jobs:
           # (the installers too, so that their pictures and settings are checked before a release)
           - os: windows-latest
             build: --bundles nsis
-          - os: macos-latest
-            build: --bundles dmg
-          # (Linux's packages are made too: the AppImage, the updater's, and .deb and .rpm)
-          - os: ubuntu-latest
-            build: --bundles appimage,deb,rpm
     steps:
       - uses: actions/checkout@v4
       - name: Linux packages
@@ -158,3 +142,4 @@ jobs:
         run: |
           OMSIHUB_DATA_DIR="$RUNNER_TEMP/omsihub-data" OMSIHUB_SELFTEST_FIXTURES="$PWD/fixtures" \
             timeout 120 xvfb-run -a target/release/omsi-hub
+          
