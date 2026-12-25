@@ -42,6 +42,8 @@ const API: &str = "https://api.github.com/repos/Omsi-Hub/Omsi-Hub-Addon/releases
 pub const LATEST_JSON: &str = "https://github.com/Omsi-Hub/Omsi-Hub-Addon/releases/latest/download/latest.json";
 /// The environment variable that switches the looks off.
 pub const NO_UPDATE_ENV: &str = "OMSIHUB_NO_UPDATE";
+/// Off in this private copy: an official release must not replace its own build.
+const UPDATES_ENABLED: bool = false;
 
 /// This app's version.
 pub fn current_version() -> &'static str {
@@ -285,7 +287,7 @@ fn set_setting(key: &str, on: bool) -> Result<(), String> {
 
 /// Whether the app looks for updates (Settings, and not switched off for this run).
 fn looking() -> bool {
-    setting("update_check", true) && std::env::var_os(NO_UPDATE_ENV).is_none_or(|v| v.is_empty() || v == "0")
+    UPDATES_ENABLED && setting("update_check", true) && std::env::var_os(NO_UPDATE_ENV).is_none_or(|v| v.is_empty() || v == "0")
 }
 
 fn game_running() -> bool {
@@ -295,6 +297,11 @@ fn game_running() -> bool {
 /// A look started on its own thread (the page's command answers at once); `asked`: by the
 /// player.
 fn check(s: &mut State, asked: bool) {
+    // ("Check now" comes here too)
+    if !UPDATES_ENABLED {
+        s.checked_once = true;
+        return;
+    }
     if matches!(s.status, Status::Checking | Status::Downloading { .. } | Status::Installing(_) | Status::Restarting(_)) {
         return;
     }
