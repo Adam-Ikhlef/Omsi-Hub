@@ -1236,7 +1236,7 @@ pub enum Signed {
 pub fn room_for(c: &Company, n: usize) -> Result<(), &'static str> {
     let held = c.fleet.iter().filter(|v| v.held_on(&c.date)).count();
     let pending: usize = c.dealer.orders.iter().map(|o| o.contract.count as usize).sum();
-    let cap = c.site.spaces() + levels::extra_places(c) as usize + super::depot::OUTSIDE_MAX;
+    let cap = super::depot::places(c) + super::depot::OUTSIDE_MAX;
     if held + pending + n > cap {
         return Err("The depot has no room for so many buses: build more parking spaces.");
     }
