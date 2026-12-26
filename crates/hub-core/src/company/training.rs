@@ -247,7 +247,7 @@ pub fn enrol(c: &mut Company, kind: CourseKind, employee: Option<u32>) -> Result
     c.progress.next_course += 1;
     let id = c.progress.next_course;
     c.progress.courses.push(Course { id, kind, employee, name, from, until: until.clone(), cost, done: false, subject: String::new() });
-    Ok(until)
+    Ok(at_once(c).unwrap_or(until))
 }
 
 /// Book a staff course for every driver who has neither done nor booked it and can go today
@@ -266,6 +266,46 @@ pub fn enrol_all(c: &mut Company, kind: CourseKind) -> (usize, Cents) {
     (n, spent)
 }
 
+/// Course `k` is learnt: what it teaches given, its taker back.
+fn finish(c: &mut Company, k: usize) -> Course {
+    c.progress.courses[k].done = true;
+    let x = c.progress.courses[k].clone();
+    if let Some(e) = x.employee.and_then(|id| c.staff.iter_mut().find(|e| e.id == id)) {
+        match x.kind {
+            CourseKind::Punctuality => e.skills.punctuality = (e.skills.punctuality + 15.0).min(100.0),
+            CourseKind::CustomerService => {
+                e.skills.service = (e.skills.service + 15.0).min(100.0);
+                // (and kinder at once: the friendliness settles higher too, `staff::friendliness_of`)
+                e.friendliness = (e.friendliness + 8.0).min(100.0);
+            }
+            CourseKind::EcoDriving => e.skills.driving = (e.skills.driving + 8.0).min(100.0),
+            CourseKind::LargeBuses => e.experience = e.experience.max(super::staff::EXPERIENCE_LARGE + 5.0).min(100.0),
+            // (a mechanic of the company learns the trade better)
+            CourseKind::Workshop if e.role == super::model::Role::Mechanic => e.experience = (e.experience + 10.0).min(100.0),
+            _ => {}
+        }
+        super::licences::learnt(e, x.kind, &x.subject);
+        // (people like being trained)
+        e.satisfaction = (e.satisfaction + 4.0).min(100.0);
+        e.training_until = None;
+    }
+    c.progress.xp += 15;
+    x
+}
+
+/// In a sandbox the course just booked is learnt at once: nobody is away for it. Returns its
+/// last day when that applies.
+pub(super) fn at_once(c: &mut Company) -> Option<String> {
+    if !super::sandbox::is_sandbox(c) {
+        return None;
+    }
+    let today = c.date.clone();
+    let k = c.progress.courses.len().checked_sub(1)?;
+    c.progress.courses[k].until = today.clone();
+    finish(c, k);
+    Some(today)
+}
+
 /// The night after `date`: the courses whose last day it was are learnt. Returns them.
 pub fn day_passed(c: &mut Company, date: &str) -> Vec<Course> {
     let mut finished = Vec::new();
@@ -274,29 +314,7 @@ pub fn day_passed(c: &mut Company, date: &str) -> Vec<Course> {
         if x.done || dates::between(&x.until, date) < 0 {
             continue;
         }
-        c.progress.courses[k].done = true;
-        let x = c.progress.courses[k].clone();
-        if let Some(e) = x.employee.and_then(|id| c.staff.iter_mut().find(|e| e.id == id)) {
-            match x.kind {
-                CourseKind::Punctuality => e.skills.punctuality = (e.skills.punctuality + 15.0).min(100.0),
-                CourseKind::CustomerService => {
-                    e.skills.service = (e.skills.service + 15.0).min(100.0);
-                    // (and kinder at once: the friendliness settles higher too, `staff::friendliness_of`)
-                    e.friendliness = (e.friendliness + 8.0).min(100.0);
-                }
-                CourseKind::EcoDriving => e.skills.driving = (e.skills.driving + 8.0).min(100.0),
-                CourseKind::LargeBuses => e.experience = e.experience.max(super::staff::EXPERIENCE_LARGE + 5.0).min(100.0),
-                // (a mechanic of the company learns the trade better)
-                CourseKind::Workshop if e.role == super::model::Role::Mechanic => e.experience = (e.experience + 10.0).min(100.0),
-                _ => {}
-            }
-            super::licences::learnt(e, x.kind, &x.subject);
-            // (people like being trained)
-            e.satisfaction = (e.satisfaction + 4.0).min(100.0);
-            e.training_until = None;
-        }
-        c.progress.xp += 15;
-        finished.push(x);
+        finished.push(finish(c, k));
     }
     finished
 }
@@ -672,6 +690,21 @@ mod tests {
             ..Default::default()
         };
         market::buy_new(c, &bus, Payment::Cash, "").unwrap()
+    }
+
+    /// A sandbox teaches a course the moment it is booked, the player's and a driver's alike.
+    #[test]
+    fn a_sandbox_teaches_at_once() {
+        let mut c = company();
+        c.company_mode = crate::company::sandbox::CompanyMode::Sandbox;
+        c.sandbox.unlock_all = true;
+        c.cash = 10_000_000_00;
+        let today = c.date.clone();
+        assert_eq!(enrol(&mut c, CourseKind::PlayerService, None), Ok(today));
+        assert!(trained(&c, None, CourseKind::PlayerService));
+        let id = c.staff.iter().find(|e| crate::company::staff::drives(e)).map(|e| e.id).expect("a driver was hired");
+        enrol(&mut c, CourseKind::Safety, Some(id)).unwrap();
+        assert!(trained(&c, Some(id), CourseKind::Safety) && c.employee(id).unwrap().training_until.is_none());
     }
 
     #[test]
