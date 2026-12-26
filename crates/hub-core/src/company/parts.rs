@@ -798,6 +798,7 @@ mod tests {
         assert_eq!(mechanics(&c, &date).count(), 2);
         // at an external depot a day sooner
         c.research.done = vec!["premises_1".into(), "external_depots".into(), "auto_repair".into()];
+        c.site.external = Some(vec![super::super::depot::External::new(1)]);
         assert_eq!(repair_days(&c, Part::Engine, 3, 0.0), 2);
         // the depot's jobs too
         c.research.done = vec!["repairs_1".into(), "repairs_2".into(), "repairs_3".into()];

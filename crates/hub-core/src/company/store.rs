@@ -65,6 +65,7 @@ pub fn migrate(mut c: Company) -> Company {
     super::depot::migrate(&mut c.site);
     // (a company from before the research: the big buses it could buy stay open)
     super::research::migrate(&mut c);
+    super::depot::settle_external(&mut c);
     // (and the workshop's stores their first stock)
     super::parts::open(&mut c);
     // (a company from before the licences: its people drive what they drove)

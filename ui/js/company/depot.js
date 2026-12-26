@@ -379,6 +379,29 @@ function Build({ b, land, look, place, placing, open }) {
       y += 48;
     }
   });
+  // the external depots: one more to buy, then each with its areas
+  const ex = b.external;
+  const line = (key, inset, icon, label, sub, right) => {
+    items.push(html`<div style=${box(inset, y, W - inset, 48)} class="cm-row cm-uprow">
+      <span class="cm-icon t-accent2" style="left:4px;top:12px"><${Icon} name=${icon} size=${18} /></span>
+      <${TextIn} x=${32} y=${3} w=${W - 250} h=${20} px=${13.5} weight=${700}>${label}</${TextIn}>
+      <${TextIn} x=${32} y=${24} w=${W - 250} h=${18} px=${12.5} tone="soft">${sub}</${TextIn}>
+      <span key=${key} class="cm-act" style="right:0;top:7px;width:160px;height:34px">${right}</span>
+    </div>`);
+    y += 52;
+  };
+  if (ex?.buy) line('buy', 0, 'home', ex.buy.label, ex.buy.tip, html`<${Btn} icon="add" label=${ex.buy.cost} title=${ex.buy.tip} style="width:160px;height:34px" onClick=${() => actMore('depot_external_buy')} />`);
+  for (const d of ex?.depots || []) {
+    const key = `ext-${d.id}`;
+    const opened = open === key;
+    line(key, 0, 'home', d.label, d.rows.map((a) => a.label).join(' · '), html`<${IconBtn} icon=${opened ? 'expand_less' : 'expand_more'} size=${18} title=${d.label} style="width:34px;height:34px;float:right" onClick=${() => toggle(key)} />`);
+    if (!opened) continue;
+    for (const a of d.rows) {
+      line(`${key}-${a.key}`, 24, a.icon, a.label, a.level, a.cost
+        ? html`<${Btn} icon=${a.locked ? 'lock' : 'add'} label=${a.cost} style="width:160px;height:34px" onClick=${() => actMore('depot_external_build', { id: d.id, area: a.key })} />`
+        : html`<span class="cm-said t-ok">${a.complete}</span>`);
+    }
+  }
   return html`<div class="co-scroll cm-list" ref=${ref}>
     <div style=${`position:relative;height:${y}px`}>${size.w > 0 && items}</div>
   </div>`;

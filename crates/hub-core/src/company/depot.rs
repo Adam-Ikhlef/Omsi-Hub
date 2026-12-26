@@ -510,6 +510,54 @@ pub struct Job {
     pub livery: Option<String>,
 }
 
+/// A small yard out on the network, bought once the external depots are researched and built
+/// up level by level like the main depot (no offices: those stay at home).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct External {
+    pub id: u32,
+    pub parking: u32,
+    pub workshop: u32,
+    pub wash: u32,
+    pub fuel: u32,
+    pub charging: u32,
+}
+
+/// The external depots a company may run, what one costs (pence, its first parking block in it)
+/// and the areas it can build.
+pub const EXTERNAL_MAX: usize = 3;
+pub const EXTERNAL_PRICE: f64 = 15_000_000.0;
+pub const EXTERNAL_AREAS: [Area; 5] = [Area::Parking, Area::Workshop, Area::Wash, Area::Fuel, Area::Charging];
+
+impl External {
+    /// A depot as it is bought: one parking block.
+    pub fn new(id: u32) -> Self {
+        External { id, parking: 1, ..Default::default() }
+    }
+
+    pub fn level(&self, a: Area) -> u32 {
+        match a {
+            Area::Parking => self.parking,
+            Area::Workshop => self.workshop,
+            Area::Wash => self.wash,
+            Area::Fuel => self.fuel,
+            Area::Charging => self.charging,
+            Area::Offices => 0,
+        }
+    }
+
+    fn level_mut(&mut self, a: Area) -> Option<&mut u32> {
+        match a {
+            Area::Parking => Some(&mut self.parking),
+            Area::Workshop => Some(&mut self.workshop),
+            Area::Wash => Some(&mut self.wash),
+            Area::Fuel => Some(&mut self.fuel),
+            Area::Charging => Some(&mut self.charging),
+            Area::Offices => None,
+        }
+    }
+}
+
 /// The depot as it is built.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Site {
@@ -554,6 +602,9 @@ pub struct Site {
     /// level the gantry), 1 now (`migrate`).
     #[serde(default)]
     pub generation: u32,
+    /// The external depots (None: a file from before them, `settle_external`).
+    #[serde(default)]
+    pub external: Option<Vec<External>>,
 }
 
 fn clean_start() -> f64 {
@@ -590,6 +641,7 @@ impl Default for Site {
             rented: true,
             look: Look::default(),
             generation: GENERATION,
+            external: Some(Vec::new()),
         }
     }
 }
@@ -670,25 +722,34 @@ impl Site {
         }
     }
 
+    pub fn externals(&self) -> &[External] {
+        self.external.as_deref().unwrap_or(&[])
+    }
+
+    /// An area's levels at the main depot and the external ones together: what it can do.
+    pub fn total(&self, a: Area) -> u32 {
+        self.level(a) + self.externals().iter().map(|e| e.level(a)).sum::<u32>()
+    }
+
     pub fn spaces(&self) -> usize {
-        (self.parking * SPACES_PER_LEVEL) as usize
+        (self.total(Area::Parking) * SPACES_PER_LEVEL) as usize
     }
 
     pub fn bays(&self) -> usize {
-        self.workshop as usize
+        self.total(Area::Workshop) as usize
     }
 
     /// Buses the wash lanes wash a night: ten a lane by hand, forty with the gantries.
     pub fn washes(&self) -> usize {
-        self.wash as usize * if self.has(Upgrade::Gantry) { WASHES_GANTRY } else { WASHES_BY_HAND }
+        self.total(Area::Wash) as usize * if self.has(Upgrade::Gantry) { WASHES_GANTRY } else { WASHES_BY_HAND }
     }
 
     pub fn diesel_served(&self) -> usize {
-        self.fuel as usize * BUSES_PER_PUMP
+        self.total(Area::Fuel) as usize * BUSES_PER_PUMP
     }
 
     pub fn electric_served(&self) -> usize {
-        self.charging as usize * BUSES_PER_CHARGER
+        self.total(Area::Charging) as usize * BUSES_PER_CHARGER
     }
 
     /// The staff the offices and rest rooms have room for.
@@ -757,6 +818,13 @@ pub fn upkeep_month(c: &Company) -> Cents {
         }
         sum += area;
     }
+    // (an external depot's first parking block is in its price)
+    for e in c.site.externals() {
+        for a in EXTERNAL_AREAS {
+            let first = if a == Area::Parking { 2 } else { 1 };
+            sum += (first..=e.level(a)).map(|lv| step(a, lv).upkeep).sum::<Cents>();
+        }
+    }
     for u in &c.site.upgrades {
         sum += upgrade_step(&c.site, *u).upkeep;
     }
@@ -774,7 +842,7 @@ fn unit_cost(u: Upgrade) -> Cents {
 fn upgrade_step(s: &Site, u: Upgrade) -> Step {
     use super::econ_uk as uk;
     let (pence, days) = u.price();
-    let n = if u.per_unit() { s.level(u.area()).max(1) as f64 } else { 1.0 };
+    let n = if u.per_unit() { s.total(u.area()).max(1) as f64 } else { 1.0 };
     let cents = uk::gbp(pence * n);
     let to = |x: f64, step: f64| ((x / step).round() * step) as Cents;
     Step { cost: to(cents, 100_00.0), upkeep: to(cents * uk::DEPOT_UPKEEP, 10_00.0), days }
@@ -790,6 +858,63 @@ pub fn upgrade_cost(c: &Company, u: Upgrade) -> Option<(Cents, i64)> {
     let cost = ((s.cost as f64 * cost_factor(c.game_mode) * c.price_index / 100.0).round() as Cents) * 100;
     let days = if c.game_mode == GameMode::Casual { (s.days + 1) / 2 } else { s.days };
     Some((cost, days))
+}
+
+/// A building price of the data as the company pays it: its mode's and today's, whole euros.
+fn priced(c: &Company, cost: Cents) -> Cents {
+    ((cost as f64 * cost_factor(c.game_mode) * c.price_index / 100.0).round() as Cents) * 100
+}
+
+/// What one more external depot costs (None: the company runs as many as it can).
+pub fn external_price(c: &Company) -> Option<Cents> {
+    (c.site.externals().len() < EXTERNAL_MAX).then(|| priced(c, super::econ_uk::gbp(EXTERNAL_PRICE).round() as Cents))
+}
+
+/// Buy an external depot (researched first).
+pub fn buy_external(c: &mut Company) -> Result<(), &'static str> {
+    if !super::research::has(c, "external_depots") {
+        return Err("Research External depots first.");
+    }
+    let Some(cost) = external_price(c) else { return Err("The company has all the external depots it can run.") };
+    let id = c.site.externals().iter().map(|e| e.id).max().unwrap_or(0) + 1;
+    pay_building(c, cost, format!("External depot {id}"))?;
+    c.site.external.get_or_insert_with(Vec::new).push(External::new(id));
+    Ok(())
+}
+
+/// What the next level of an area at external depot `id` costs (None: no such depot or area,
+/// or it is at its top).
+pub fn external_cost(c: &Company, id: u32, a: Area) -> Option<Cents> {
+    let e = c.site.externals().iter().find(|e| e.id == id)?;
+    let next = e.level(a) + 1;
+    if !EXTERNAL_AREAS.contains(&a) || next > a.max() {
+        return None;
+    }
+    // (with what the upgrades priced by the lane or block need for one more, as at home)
+    let more: Cents = c.site.upgrades.iter().filter(|u| u.per_unit() && u.area() == a).map(|u| unit_cost(*u)).sum();
+    Some(priced(c, step(a, next).cost + more))
+}
+
+/// Build the next level of an area at external depot `id`: paid, and there at once.
+pub fn build_external(c: &mut Company, id: u32, a: Area) -> Result<(), &'static str> {
+    let Some(cost) = external_cost(c, id, a) else { return Err("This cannot be built there.") };
+    if !area_allowed(c, a) {
+        return Err("Your company cannot build this yet.");
+    }
+    pay_building(c, cost, format!("External depot {id}: {}", a.label()))?;
+    if let Some(level) = c.site.external.iter_mut().flatten().find(|e| e.id == id).and_then(|e| e.level_mut(a)) {
+        *level += 1;
+    }
+    Ok(())
+}
+
+/// A file from before the external depots: a company that had researched them (ten places,
+/// with nothing to see) gets its first one.
+pub fn settle_external(c: &mut Company) {
+    if c.site.external.is_none() {
+        let had = c.research.has("external_depots");
+        c.site.external = Some(if had { vec![External::new(1)] } else { Vec::new() });
+    }
 }
 
 /// Pay for building work: from what is left of the building credit first, then the cash.
@@ -1341,6 +1466,26 @@ mod tests {
         }
     }
 
+    /// An external depot needs its research, adds its places and bays, and a company that had
+    /// researched them before they could be bought gets one.
+    #[test]
+    fn external_depots_are_bought_and_built() {
+        let mut c = company(GameMode::Normal, 0);
+        c.cash = 10_000_000_00;
+        let (places0, bays0) = (places(&c), c.site.bays());
+        assert!(buy_external(&mut c).is_err());
+        c.research.done.push("external_depots".into());
+        buy_external(&mut c).unwrap();
+        assert_eq!(places(&c), places0 + SPACES_PER_LEVEL as usize);
+        build_external(&mut c, 1, Area::Fuel).unwrap();
+        build_external(&mut c, 1, Area::Parking).unwrap();
+        assert_eq!((places(&c), c.site.bays(), c.site.total(Area::Fuel)), (places0 + 2 * SPACES_PER_LEVEL as usize, bays0, c.site.fuel + 1));
+        assert!(build_external(&mut c, 1, Area::Offices).is_err() && build_external(&mut c, 9, Area::Fuel).is_err());
+        c.site.external = None;
+        settle_external(&mut c);
+        assert_eq!(c.site.externals(), [External::new(1)]);
+    }
+
     #[test]
     fn a_company_starts_with_the_rented_yard_and_its_upkeep_is_nothing() {
         let c = company(GameMode::Normal, 0);
@@ -1350,7 +1495,7 @@ mod tests {
         let mut s: Site = serde_json::from_str("{\"parking\":1,\"workshop\":1,\"wash\":0,\"fuel\":1,\"charging\":0,\"offices\":1}").unwrap();
         assert!(s.rented && s.generation == 0);
         migrate(&mut s);
-        assert_eq!(s, Site::default());
+        assert_eq!(s, Site { external: None, ..Site::default() });
     }
 
     #[test]

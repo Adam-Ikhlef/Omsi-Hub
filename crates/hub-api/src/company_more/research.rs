@@ -58,7 +58,7 @@ fn effect(key: &str) -> &'static str {
         "ticket_machines" => "+1 % passengers, −3 % late trips a stage",
         "priority" => "−10 % late trips a stage",
         "premises" => "+6 bus places a stage",
-        "external_depots" => "+10 bus places, repairs out there",
+        "external_depots" => "Depots to buy and build up",
         "auto_cleaning" => "The fleet stays at least 55 % clean",
         "auto_washing" => "+50 % buses washed a night",
         "auto_refuelling" => "+50 % buses refuelled a night",

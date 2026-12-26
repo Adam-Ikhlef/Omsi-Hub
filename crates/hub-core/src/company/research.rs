@@ -267,7 +267,7 @@ pub const TOPICS: [Topic; 28] = [
         "external_depots",
         S::Premises,
         "External depots",
-        "Small yards out on the network: ten more places for buses, and repairs out there.",
+        "Small yards out on the network: buy them on the Depot page and build them up.",
         "home",
         1,
         80_000_00,
@@ -701,7 +701,7 @@ pub fn refuel_factor(c: &Company) -> f64 {
 
 /// Places for buses the premises and the external depots add to the depot's.
 pub fn extra_places(c: &Company) -> u32 {
-    6 * n(c, "premises") + 10 * n(c, "external_depots")
+    6 * n(c, "premises")
 }
 
 /// Concessions more the company may hold.
@@ -721,7 +721,7 @@ pub fn repair_factor(c: &Company) -> f64 {
 
 /// Whether a bus that breaks down is repaired at an external depot (a day sooner).
 pub fn auto_repair(c: &Company) -> bool {
-    has(c, "auto_repair") && has(c, "external_depots")
+    has(c, "auto_repair") && !c.site.externals().is_empty()
 }
 
 /// How many passengers the ticket inspectors check against the usual: 15 % more a stage.
@@ -901,7 +901,7 @@ mod tests {
         c.research.done = ["priority_1", "ticket_machines_1", "wear_1", "premises_1", "premises_2", "external_depots", "area_1", "parts_1", "repairs_1"].iter().map(|s| s.to_string()).collect();
         assert!((late_factor(&c) - 0.9 * 0.97).abs() < 1e-9);
         assert!((wear_factor(&c) - 0.95).abs() < 1e-9);
-        assert_eq!((extra_places(&c), extra_concessions(&c)), (22, 1));
+        assert_eq!((extra_places(&c), extra_concessions(&c)), (12, 1));
         assert!((parts_factor(&c) - 0.9).abs() < 1e-9 && (repair_factor(&c) - 0.9).abs() < 1e-9);
         assert!(!auto_repair(&c));
         // nothing done: everything as ever
@@ -966,7 +966,7 @@ mod tests {
         // the depot's places and the concessions grow with the premises and the area
         let (places, conc) = (super::super::depot::places(&plain), levels::max_concessions(&plain));
         done.research.done.extend(["premises_1", "external_depots", "area_1"].iter().map(|s| s.to_string()));
-        assert_eq!((super::super::depot::places(&done), levels::max_concessions(&done)), (places + 16, conc + 1));
+        assert_eq!((super::super::depot::places(&done), levels::max_concessions(&done)), (places + 6, conc + 1));
     }
 
     #[test]

@@ -298,14 +298,6 @@ _version: 2
   es: "Cocheras externas"
   ru: "Внешние депо"
   uk: "Зовнішні депо"
-"Small yards out on the network: ten more places for buses, and repairs out there.":
-  de: "Kleine Abstellanlagen im Netz: zehn Busplätze mehr und Reparaturen vor Ort."
-  fr: "De petits dépôts sur le réseau : dix places de plus pour les bus, et des réparations sur place."
-  nl: "Kleine terreinen op het netwerk: tien plaatsen meer voor bussen, en reparaties daar."
-  pl: "Małe place postojowe na sieci: dziesięć miejsc więcej dla autobusów i naprawy na miejscu."
-  es: "Pequeños patios repartidos por la red: diez plazas más para autobuses, y reparaciones allí mismo."
-  ru: "Небольшие площадки на сети: на десять мест для автобусов больше и ремонт на месте."
-  uk: "Невеликі майданчики на мережі: на десять місць для автобусів більше та ремонт на місці."
 "Automatic cleaning of the buses":
   de: "Automatische Reinigung der Busse"
   fr: "Nettoyage automatique des bus"

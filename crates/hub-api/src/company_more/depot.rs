@@ -344,7 +344,37 @@ fn buildings(c: &Company) -> Value {
     let credit = (c.site.credit > 0).then(|| json!({ "amount": eur(c.site.credit), "tip": tr("Building credit: what your company was given to build its first depot with, spent before your cash") }));
     let empty = Area::ALL.iter().all(|a| c.site.level(*a) == 0) && c.site.works.is_empty();
     let hint = empty.then(|| tr("Your land is empty: build parking spaces, a workshop, a diesel station and offices to start with."));
-    json!({ "title": tr("Build"), "rows": rows, "credit": credit, "hint": hint })
+    json!({ "title": tr("Build"), "rows": rows, "credit": credit, "hint": hint, "external": external(c) })
+}
+
+/// The external depots: each with its areas' levels and next prices, and one more to buy (None:
+/// not researched, and none there).
+fn external(c: &Company) -> Option<Value> {
+    let open = co::research::has(c, "external_depots");
+    let depots: Vec<Value> = c
+        .site
+        .externals()
+        .iter()
+        .map(|e| {
+            let rows: Vec<Value> = dp::EXTERNAL_AREAS
+                .iter()
+                .map(|a| {
+                    let cost = dp::external_cost(c, e.id, *a);
+                    json!({
+                        "key": a.key(), "icon": a.icon(), "label": tr(a.label()),
+                        "level": trf("level %{n} of %{max}", &[("n", &e.level(*a).to_string()), ("max", &a.max().to_string())]),
+                        "cost": cost.map(eur), "locked": !dp::area_allowed(c, *a),
+                        "complete": cost.is_none().then(|| tr("Complete")),
+                    })
+                })
+                .collect();
+            json!({ "id": e.id, "label": trf("External depot %{n}", &[("n", &e.id.to_string())]), "rows": rows })
+        })
+        .collect();
+    let buy = dp::external_price(c)
+        .filter(|_| open)
+        .map(|cost| json!({ "label": tr("External depots"), "cost": eur(cost), "tip": trf("Buy an external depot with %{n} parking spaces", &[("n", &dp::SPACES_PER_LEVEL.to_string())]) }));
+    (open || !depots.is_empty()).then(|| json!({ "depots": depots, "buy": buy }))
 }
 
 /// What can be added to an area (`depot::Upgrade`): each with what it does, and its price, the
@@ -513,6 +543,34 @@ pub fn act(s: &mut Session, what: &str, args: &Value) -> Option<Answer> {
                     let t = trf("Building work has begun: %{what}.", &[("what", &tr(a.label()))]);
                     s.say(t, false);
                     Ok(json!({}))
+                }
+                Err(p) => popup_answer(p),
+            }
+        }
+        "depot_external_buy" => {
+            let Some(c) = s.company.clone() else { return Some(Ok(json!({}))) };
+            let Some(cost) = dp::external_price(&c) else { return Some(Ok(json!({}))) };
+            let need = dp::cash_needed(&c, cost);
+            if need > 0 && !c.can_pay(need) {
+                return Some(popup_answer(kit::no_cash(&c, need).json(c.game_mode.casual())));
+            }
+            match apply(s, dp::buy_external) {
+                Ok(()) => Ok(json!({ "ok": true })),
+                Err(p) => popup_answer(p),
+            }
+        }
+        "depot_external_build" => {
+            let Some(a) = Area::from_key(&str_arg(args, "area")) else { return Some(Ok(json!({}))) };
+            let id = u32_arg(args, "id");
+            let Some(c) = s.company.clone() else { return Some(Ok(json!({}))) };
+            let Some(cost) = dp::external_cost(&c, id, a) else { return Some(Ok(json!({}))) };
+            if let Some(no) = refusal(&c, a, cost) {
+                return Some(no);
+            }
+            match apply(s, |c| dp::build_external(c, id, a)) {
+                Ok(()) => {
+                    s.say(trf("Building work has begun: %{what}.", &[("what", &tr(a.label()))]), false);
+                    Ok(json!({ "ok": true }))
                 }
                 Err(p) => popup_answer(p),
             }
