@@ -1620,7 +1620,7 @@ pub fn rental_for(c: &Company, dp: &DayPlan, ti: usize) -> (Cents, bool) {
 /// spaces, the halls the levels open, a few in the street).
 fn places_left(c: &Company) -> usize {
     let held = c.fleet.iter().filter(|v| v.held_on(&c.date)).count();
-    (c.site.spaces() + super::levels::extra_places(c) as usize + super::depot::OUTSIDE_MAX).saturating_sub(held)
+    (super::depot::places(c) + super::depot::OUTSIDE_MAX).saturating_sub(held)
 }
 
 /// The plan of `date`: its tours (`network::tours_of_day` of that date's timetable) given
