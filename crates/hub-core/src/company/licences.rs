@@ -228,7 +228,7 @@ pub fn enrol(c: &mut Company, employee: u32, kind: CourseKind, subject: &str) ->
     c.progress.next_course += 1;
     let id = c.progress.next_course;
     c.progress.courses.push(Course { id, kind, employee: Some(employee), name: e.name.clone(), from: today, until: until.clone(), cost, done: false, subject: subject.to_string() });
-    Ok(until)
+    Ok(super::training::at_once(c).unwrap_or(until))
 }
 
 /// Book a course for every driver who has neither it nor a booking for it and can go today
