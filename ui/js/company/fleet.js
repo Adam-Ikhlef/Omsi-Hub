@@ -147,8 +147,8 @@ function Adverts({ a }) {
               <div class="tools"><${Btn} kind="ghost" label=${a.look} style="width:130px;height:30px" onClick=${() => act('open_advert', { no: x.no, readonly: true })} />
                 <${Btn} kind=${armed === x.no ? 'danger' : 'ghost'} label=${armed === x.no ? x.again : x.end} title=${a.end_tip} style="width:180px;height:30px;padding:0 8px"
                   onClick=${() => (armed === x.no ? (setArmed(null), act('advert_end', { no: x.no })) : setArmed(x.no))} /></div>
-              ${x.place.length > 0 && html`<div class="tools" style="flex-wrap:wrap;grid-column:1/-1;flex-basis:100%">${x.place.map(
-                (b) => html`<${Btn} icon="livery_fill" label=${b.label} style="height:30px;padding:0 8px" onClick=${() => act('advert_place', { no: x.no, id: b.id, all: b.all })} />`,
+              ${x.place.length > 0 && html`<div class="places">${x.place.map(
+                (b) => html`<${Btn} icon="livery_fill" label=${b.label} style="height:30px;padding:0 12px" onClick=${() => act('advert_place', { no: x.no, id: b.id, all: b.all })} />`,
               )}</div>`}
             </div>`,
           )}</div>`
