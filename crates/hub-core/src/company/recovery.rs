@@ -305,7 +305,12 @@ mod tests {
         };
         let mut back = names.to_vec();
         back.reverse();
-        vec![LineInfo { name: "Linie5".into(), tours: vec![TourInfo { trips: vec![info("out", names.to_vec(), 360), info("back", back, 420)], ..Default::default() }], ..Default::default() }]
+        vec![LineInfo {
+            ai_bus: false,
+            name: "Linie5".into(),
+            tours: vec![TourInfo { trips: vec![info("out", names.to_vec(), 360), info("back", back, 420)], ..Default::default() }],
+            ..Default::default()
+        }]
     }
 
     #[test]
