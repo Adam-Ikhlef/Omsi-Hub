@@ -440,7 +440,46 @@ function keepNow(me, final) {
   call('lak_keep', { project: p, final }).catch(() => {});
 }
 
+/** The layers chosen: one, or several picked with Ctrl held (the last one picked leads). */
+function selection(me) {
+  if (!me.selected) return [];
+  return me.multi?.has(me.selected) ? [...me.multi] : [me.selected];
+}
+
+/** `id` into the selection, or out of it (Ctrl and a click). */
+function toggle(me, id) {
+  const set = new Set(selection(me));
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+  me.multi = set;
+  me.selected = set.has(id) ? id : ([...set].pop() ?? null);
+  me.kinds = false;
+  me.tick();
+}
+
+/** The arrow keys: the chosen layers moved on the bus together, `step` metres, as the leading
+ * one's side is seen from outside. */
+function nudge(me, x, y, step) {
+  const ids = new Set(selection(me));
+  const lead = me.project?.lagen.find((l) => l.id === me.selected && l.plaats);
+  const side = lead || me.project?.lagen.find((l) => ids.has(l.id) && l.plaats);
+  if (!side) return false;
+  const { u, v } = M.SIDES[side.plaats.zijde];
+  const by = [0, 1, 2].map((k) => (u[k] * x + v[k] * y) * step);
+  change(me, (p) => {
+    for (const l of p.lagen) {
+      if (!ids.has(l.id) || !l.plaats || l.vergrendeld) continue;
+      // (along its own side only: nothing is pushed into the bus or off it)
+      const { n } = M.SIDES[l.plaats.zijde];
+      const out = dot(by, n);
+      l.plaats = { ...l.plaats, midden: l.plaats.midden.map((c, k) => c + by[k] - n[k] * out) };
+    }
+  });
+  return true;
+}
+
 function select(me, id) {
+  me.multi = new Set(id ? [id] : []);
   me.selected = id;
   me.kinds = false;
   me.tick();
@@ -732,6 +771,11 @@ async function down(me, ndc, e) {
   }
   const planeX = me.prep ? M.mirrorPlane(me.project, me.prep.dims) : undefined;
   const found = M.decalAt(me.project.lagen, me.sizes, planeX, hit.p, hit.n);
+  if (found && (e?.ctrlKey || e?.metaKey)) {
+    me.drag = null;
+    toggle(me, found.id);
+    return;
+  }
   if (found) {
     const l = me.project.lagen.find((x) => x.id === found.id);
     let p = hit.p;
@@ -932,7 +976,12 @@ function key(me, e, isDown) {
     else if (me.kinds) (me.kinds = false), me.tick();
     else select(me, null);
   } else if (e.key === 'Enter' && me.making === 'own') finishPen(me);
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && me.selected) removeLayer(me, me.selected);
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && me.selected) selection(me).forEach((id) => removeLayer(me, id));
+  else if (e.key.startsWith('Arrow') && me.making === 'none') {
+    const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    // (2 cm a press, 10 with Shift)
+    if (!nudge(me, x, y, e.shiftKey ? 0.1 : 0.02)) return;
+  }
   else if (e.key === 'e' || e.key === 'E') {
     if (me.making !== 'brush') {
       me.making = 'brush';
@@ -1094,7 +1143,7 @@ function Layers({ me }) {
     </div>
     <div class="lak-list">
       ${!list.length && html`<p class="lak-empty">${tr('No layers yet: the quick livery on the right, or Create layer.')}</p>`}
-      ${list.map((l) => html`<div class=${'lak-layer' + (l.id === me.selected ? ' on' : '') + (l.zichtbaar === false ? ' off' : '')} onClick=${() => select(me, l.id)}>
+      ${list.map((l) => html`<div class=${'lak-layer' + (selection(me).includes(l.id) ? ' on' : '') + (l.zichtbaar === false ? ' off' : '')} onClick=${(e) => (e.ctrlKey || e.metaKey ? toggle(me, l.id) : select(me, l.id))}>
         <i class="sw" style=${`background:${l.kleur || '#888'}`}></i>
         <span class="nm">${l.naam ? tr(l.naam) : tr(M.kindLabel(l))}</span>
         <button type="button" title=${tr(l.zichtbaar === false ? 'Show' : 'Hide')} onClick=${(e) => (e.stopPropagation(), change(me, (x) => (x.lagen.find((y) => y.id === l.id).zichtbaar = l.zichtbaar === false)))}><${Icon} name=${l.zichtbaar === false ? 'livery_eye_off' : 'visibility'} size=${16} /></button>
@@ -1118,7 +1167,7 @@ function Layers({ me }) {
         });
         if (id) select(me, id);
       }} />
-      <${IconBtn} icon="delete" title="Delete" onClick=${() => removeLayer(me, me.selected)} />
+      <${IconBtn} icon="delete" title="Delete" onClick=${() => selection(me).forEach((id) => removeLayer(me, id))} />
     </div>`}
     <p class="lak-begun">${tr('Begun from:')} ${p?.startKleurstelling || tr('the model\'s own')}</p>
   </div>`;
