@@ -128,7 +128,7 @@ impl TtLine {
 /// A `tt_` command.
 pub fn call(cmd: &str, args: &Value, _p: &dyn Platform) -> Answer {
     match cmd {
-        "tt_load" => load(&need_vfs()?, &arg::<String>(args, "map")?),
+        "tt_load" => load(&need_vfs()?, &arg::<String>(args, "map")?, &str_arg(args, "date")),
         "tt_edit" => {
             let line: TtLine = arg(args, "line")?;
             let tour = arg::<Option<usize>>(args, "tour")?.unwrap_or(0);
@@ -160,12 +160,16 @@ fn global_dir(vfs: &Vfs, map: &str) -> Result<PathBuf, String> {
 }
 
 /// `tt_load`: the map's timetable as the page edits it.
-pub fn load(vfs: &Vfs, map: &str) -> Answer {
+pub fn load(vfs: &Vfs, map: &str, date: &str) -> Answer {
     let (rel, folder) = map_parts(map);
     let map_dir = global_dir(vfs, map)?;
     let ttdata = vfs.resolve(&format!("{rel}/TTData")).filter(|p| p.is_dir());
     let dir = ttdata.as_ref().and_then(|t| t.parent().map(Path::to_path_buf)).unwrap_or(map_dir);
-    let tt = ttdata.map(|t| Timetable::load(&t)).unwrap_or_default();
+    // (the Chrono folders' lines too: those of the day chosen over the others)
+    let day = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let copies: Vec<PathBuf> = vfs.bases().iter().filter_map(|b| hub_omsi::vfs::resolve_in(b, &rel)).filter(|d| d.is_dir()).collect();
+    let chrono = hub_omsi::map::all_chrono_dirs_in(&copies);
+    let tt = ttdata.map(|t| Timetable::load_all(&t, &chrono, day)).unwrap_or_default();
     let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b));
     let mut lines: Vec<TtLine> = tt.lines.iter().map(TtLine::of).collect();
     lines.sort_by(|a, b| by_name(&a.name, &b.name));
