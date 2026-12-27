@@ -336,6 +336,7 @@ mod tests {
             km: 1.0,
         };
         LineInfo {
+            ai_bus: false,
             name: name.into(),
             user_allowed: allowed,
             termini: vec![],
