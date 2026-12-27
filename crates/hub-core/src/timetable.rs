@@ -69,6 +69,9 @@ pub struct LineInfo {
     pub name: String,
     /// The player may drive it (`[userallowed]`).
     pub user_allowed: bool,
+    /// The AI's bus line (`hub_omsi`): a company runs it, the player never drives it.
+    #[serde(default)]
+    pub ai_bus: bool,
     /// Its ends: the first and last stop of its longest trip.
     pub termini: Vec<String>,
     pub tours: Vec<TourInfo>,
@@ -152,7 +155,7 @@ impl From<hub_omsi::timetable::ServiceTour> for TourInfo {
 
 impl From<hub_omsi::timetable::ServiceLine> for LineInfo {
     fn from(l: hub_omsi::timetable::ServiceLine) -> LineInfo {
-        LineInfo { name: l.name, user_allowed: l.user_allowed, termini: l.termini, tours: l.tours.into_iter().map(TourInfo::from).collect() }
+        LineInfo { name: l.name, ai_bus: l.ai_bus, user_allowed: l.user_allowed, termini: l.termini, tours: l.tours.into_iter().map(TourInfo::from).collect() }
     }
 }
 

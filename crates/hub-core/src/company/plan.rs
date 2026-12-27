@@ -362,8 +362,16 @@ pub fn set_bus(c: &mut Company, weekday: u8, line: &str, tour: &str, bus: Option
     prune(c);
 }
 
+/// Whether `line` is one only the company's drivers run: the map's AI bus line.
+pub fn ai_only(c: &Company, line: &str) -> bool {
+    c.lines.iter().any(|l| l.ai_only && l.name.eq_ignore_ascii_case(line))
+}
+
 /// Give a duty of the roster its driver (None: none fixed).
 pub fn set_driver(c: &mut Company, weekday: u8, line: &str, tour: &str, duty: usize, who: Option<Who>) {
+    if who == Some(Who::Player) && ai_only(c, line) {
+        return;
+    }
     let r = roster_mut(c, weekday, line, tour);
     if r.duties.len() <= duty {
         r.duties.resize(duty + 1, None);
@@ -1797,8 +1805,10 @@ pub fn day_plan(c: &Company, date: &str, tours: Vec<TourOfDay>, player: &[(Strin
         let block = block_of(&t.tour, &t.duties[k], duty_key(&t.tour.line, &t.tour.tour, k));
         // (one whose drive the game followed is his and the AI's, `own`: the close books it)
         let followed = super::own::of(c, date, &t.tour.line, &t.tour.tour, k).is_some();
+        let not_mine = ai_only(c, &out[i].tour.line);
         let d = &mut out[i].duties[k];
         match who {
+            Who::Player if not_mine => {}
             Who::Player if closing && !followed => d.problem = Some(Problem::Player),
             // (the player called in sick or is on holiday: open for the dispatcher, `crew`)
             Who::Player if super::crew::player_off(c, date).is_some() => d.problem = super::crew::player_off(c, date),
@@ -1924,7 +1934,8 @@ pub fn day_plan(c: &Company, date: &str, tours: Vec<TourOfDay>, player: &[(Strin
             let joined = joined_pieces(c, slot, &out, i, k);
             let partner_fill =
                 || joined.iter().find_map(|&(j, m)| fill_of(c, date, &duty_key(&out[j].tour.line, &out[j].tour.tour, m)).filter(|f| matches!(f, Fill::Agency | Fill::Colleague { .. } | Fill::Player)));
-            let (who, from_) = match fill_of(c, date, &key).or_else(partner_fill) {
+            let not_mine = ai_only(c, &t.tour.line);
+            let (who, from_) = match fill_of(c, date, &key).or_else(partner_fill).filter(|f| !(not_mine && matches!(f, Fill::Player))) {
                 Some(Fill::Colleague { id }) => match c.employee(id).filter(|e| unavailable(e, date, today).is_none()).map(|e| fits_bus(e, &bus, work.of(id), &block, today)) {
                     Some(Ok(_)) => (Some(Who::Staff(id)), Source::Dispatcher),
                     _ => (None, Source::None),

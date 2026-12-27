@@ -503,7 +503,7 @@ mod tests {
     }
 
     fn line(name: &str, tours: Vec<TourInfo>) -> LineInfo {
-        LineInfo { name: name.into(), user_allowed: true, termini: Vec::new(), tours }
+        LineInfo { ai_bus: false, name: name.into(), user_allowed: true, termini: Vec::new(), tours }
     }
 
     const NORTH: (i64, &str) = (1, "North");

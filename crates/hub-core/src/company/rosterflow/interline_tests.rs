@@ -43,12 +43,14 @@ fn tour(no: &str, trips: Vec<TripInfo>) -> TourInfo {
 /// back after it (`y_from` its first stop, from 07:40): by the timetable a bus each.
 fn lines_from(y_from: &str) -> Vec<LineInfo> {
     let x = LineInfo {
+        ai_bus: false,
         name: "LinieX".into(),
         user_allowed: true,
         termini: vec!["A".into(), "B".into()],
         tours: vec![tour("1", vec![tt("10", "10 1-0", "A", "B", 360, 400), tt("10", "10 1-1", "B", "A", 410, 450)])],
     };
     let y = LineInfo {
+        ai_bus: false,
         name: "LinieY".into(),
         user_allowed: true,
         termini: vec![y_from.into(), "C".into()],

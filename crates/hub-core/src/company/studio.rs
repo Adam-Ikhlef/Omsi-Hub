@@ -2074,7 +2074,7 @@ mod tests {
                 })
                 .collect(),
         };
-        LineInfo { name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: tours.iter().map(tour).collect() }
+        LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: tours.iter().map(tour).collect() }
     }
 
     /// Tour 1 from 06:00 and tour 2 from 06:30, eight trips each (until 13:50 and 14:20).

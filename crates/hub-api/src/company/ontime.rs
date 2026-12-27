@@ -352,7 +352,8 @@ mod tests {
             next_run: None,
             trips: vec![trip(no, 0, from), trip(no, 1, from + 900.0)],
         };
-        let l = LineInfo { name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "D".into()], tours: vec![tour("1", 21_600.0), tour("2", 22_080.0), tour("3", 22_560.0)] };
+        let l =
+            LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "D".into()], tours: vec![tour("1", 21_600.0), tour("2", 22_080.0), tour("3", 22_560.0)] };
         let mut c = co::found(&co::Founding { name: "OnTime".into(), game_mode: GameMode::Normal, date: "2024-03-04".into(), ..Default::default() }, "Luc");
         c.cash += 5_000_000_00;
         c.lines.push(co::model::CompanyLine { name: "Linie5".into(), number: "5".into(), numbers: vec!["5".into()], added: c.date.clone(), service_from: Some(0), ..Default::default() });

@@ -60,7 +60,7 @@ fn line5(name: &str) -> (Company, LineInfo) {
         next_run: None,
         trips: (0..8).map(|k| trip(no, k, from)).collect(),
     };
-    let l = LineInfo { name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: vec![tour("1", 360), tour("2", 390)] };
+    let l = LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: vec![tour("1", 360), tour("2", 390)] };
     let mut c = co::found(&co::Founding { name: name.into(), game_mode: co::GameMode::Normal, date: "2024-03-04".into(), ..Default::default() }, "Luc");
     c.lines.push(co::model::CompanyLine { name: "Linie5".into(), number: "5".into(), numbers: vec!["5".into()], added: c.date.clone(), service_from: Some(0), ..Default::default() });
     c.addons.rosterflow = true;

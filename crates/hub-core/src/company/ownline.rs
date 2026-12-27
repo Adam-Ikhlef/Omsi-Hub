@@ -1037,6 +1037,7 @@ pub fn confirm(c: &mut Company, l: &LineDesign, stem: &str, shape: &Shape) -> Re
     let mut plan = plan_of(c, l, shape);
     plan.paid = total;
     c.lines.push(CompanyLine {
+        ai_only: false,
         name: stem.to_string(),
         number: number.clone(),
         numbers: vec![number],
@@ -1769,6 +1770,7 @@ mod tests {
             km: 1.0,
         };
         let li = |name: &str, stops: &[(i64, &str)]| LineInfo {
+            ai_bus: false,
             name: name.into(),
             user_allowed: true,
             termini: Vec::new(),

@@ -1240,7 +1240,7 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        vec![LineInfo { name: "Linie5".into(), tours: vec![TourInfo { trips, ..Default::default() }], ..Default::default() }]
+        vec![LineInfo { ai_bus: false, name: "Linie5".into(), tours: vec![TourInfo { trips, ..Default::default() }], ..Default::default() }]
     }
 
     #[test]

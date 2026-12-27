@@ -35,7 +35,7 @@ fn tt(name: &str, a: &str, b: &str, dep: i32, arr: i32) -> TripInfo {
 }
 
 fn line(tours: Vec<TourInfo>) -> LineInfo {
-    LineInfo { name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours }
+    LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours }
 }
 
 fn tour(no: &str, trips: Vec<TripInfo>) -> TourInfo {
