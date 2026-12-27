@@ -412,6 +412,7 @@ end
 
 -- the control room's messages (messages.lua): the trip a short-turn or a relief ends reported
 local messages = require("messages")
+local announce = require("announce")
 messages.setup(tr, { send = send_out, issued = issued, assignment = assignment, end_trip = function(how)
   local d = duty_now()
   if not d then return end
@@ -484,6 +485,7 @@ omsi.on("stop_arrive", function(_, _, number, d)
   end
 end)
 omsi.on("stop_depart", function(_, _, number, d)
+  announce.depart()
   trip.depart(number, d)
   companion.stop_depart(number, d)
 end)
@@ -708,6 +710,8 @@ omsi.every(0.25, function() if calm() then companion.look() end end, "companion 
 omsi.every(0.25, function() if calm() then companion.tick(0.25) end end, "companion")
 omsi.every(0.1, function() if calm() then companion.screen() end end, "companion screen")
 omsi.every(2, messages.read, "messages")
+omsi.every(2, announce.look, "announcements")
+omsi.every(0.5, function() announce.tick(0.5) end, "announcement clock")
 -- (the navigator set again once for what its parts changed meanwhile)
 omsi.every(0.2, navigator.flush, "navigator")
 omsi.every(5, messages.status, "status")
