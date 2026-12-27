@@ -26,6 +26,26 @@ const FROM = {
 };
 
 /** The tab's one row: the folder, the game in it, the compatibility, the plugin. */
+/** Stop announcements: Piper and its voice downloaded once, then switched on or off. */
+function Announcements() {
+  const [s, setS] = useState(null);
+  const look = () => call('addon_announce_state').then(setS).catch(() => {});
+  useEffect(() => {
+    look();
+    const t = setInterval(look, 2000);
+    return () => clearInterval(t);
+  }, []);
+  if (!s?.supported) return null;
+  return html`<div style="margin-top:12px">
+    <b>${tr('Stop announcements')}</b>
+    <p class="muted small" style="margin:4px 0">${tr('Says the next stop on your bus, in an English voice made on this computer by Piper. Switch it off for buses that announce by themselves.')}</p>
+    ${s.installed
+      ? html`<${Switch} checked=${s.on} label="Announce the next stop" onChange=${(on) => call('addon_announce_set', { on }).then(setS)} />`
+      : html`<${Button} icon="download" label=${s.busy ? 'Downloading…' : 'Download the voice (about 90 MB)'} disabled=${s.busy} onClick=${() => call('addon_announce_install').then(setS)} />`}
+    ${s.error && html`<p class="small bad" style="margin:4px 0 0">${s.error}</p>`}
+  </div>`;
+}
+
 export function AddonPanel() {
   const [s, setS] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -110,6 +130,7 @@ export function AddonPanel() {
         : tr('Last drive: a drive of your own (%{driver})', { driver: s.assigned.driver })}</p>`}
       ${plugin && plugin.state !== 'missing' && html`<div class="row" style="margin-top:8px"><${Button} kind="ghost" icon="delete" label="Take the plugin out of openOMSI" disabled=${busy} onClick=${() => run('addon_remove')} /></div>`}
     </div>`}
+    <${Announcements} />
   </div>`;
 }
 
