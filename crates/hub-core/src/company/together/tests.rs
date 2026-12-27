@@ -78,6 +78,7 @@ fn info(name: &str, index: usize, dep: i32) -> TripInfo {
 
 fn timetable() -> Vec<crate::LineInfo> {
     vec![crate::LineInfo {
+        ai_bus: false,
         name: "Linie5".into(),
         user_allowed: true,
         termini: Vec::new(),
