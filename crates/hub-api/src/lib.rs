@@ -27,6 +27,8 @@
 
 pub mod addon;
 #[cfg(feature = "native")]
+pub mod announce;
+#[cfg(feature = "native")]
 pub mod board;
 #[cfg(feature = "native")]
 pub mod cloud;
@@ -169,6 +171,8 @@ pub fn call(cmd: &str, args: &Value, p: &dyn Platform) -> Answer {
         #[cfg(feature = "native")]
         c if c.starts_with("hub_mods") => mods::call(c, args),
         c if c.starts_with("hub_") => hub::call(c, args, p),
+        #[cfg(feature = "native")]
+        c if c.starts_with("addon_announce") => announce::call(c, args),
         c if c.starts_with("addon_controllers") => controllers::call(c, args),
         c if c.starts_with("addon_") => addon::call(c, args, p),
         c if c.starts_with("co_") => company::call(c, args, p),

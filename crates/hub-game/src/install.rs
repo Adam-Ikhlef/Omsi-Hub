@@ -31,6 +31,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("board.lua", include_str!("../../../plugin/board.lua")),
     ("signon.lua", include_str!("../../../plugin/signon.lua")),
     ("messages.lua", include_str!("../../../plugin/messages.lua")),
+    ("announce.lua", include_str!("../../../plugin/announce.lua")),
     ("duty_strip.lua", include_str!("../../../plugin/duty_strip.lua")),
     ("ontime.lua", include_str!("../../../plugin/ontime.lua")),
     ("company.lua", include_str!("../../../plugin/company.lua")),

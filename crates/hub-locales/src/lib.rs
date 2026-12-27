@@ -8,6 +8,7 @@
 
 /// Every table of `locales/`: its file name and its text.
 pub const TABLES: &[(&str, &str)] = &[
+    ("announce.yml", include_str!("../locales/announce.yml")),
     ("app-omsihub.yml", include_str!("../locales/app-omsihub.yml")),
     ("app-theme.yml", include_str!("../locales/app-theme.yml")),
     ("bedrijf2.yml", include_str!("../locales/bedrijf2.yml")),
