@@ -752,7 +752,7 @@ mod tests {
             trips: vec![trip(1, "23_a", at, at + 1800.0), trip(2, "23_b", at + 2400.0, at + 4200.0), trip(3, "23_a", at + 4300.0, at + 6100.0)],
             ..TourInfo::default()
         };
-        vec![LineInfo { name: "23".into(), tours: vec![tour("1", 27_000.0), tour("2", 30_000.0)], ..LineInfo::default() }]
+        vec![LineInfo { ai_bus: false, name: "23".into(), tours: vec![tour("1", 27_000.0), tour("2", 30_000.0)], ..LineInfo::default() }]
     }
 
     fn tour_duty() -> Duty {
