@@ -239,6 +239,7 @@ pub fn add_line(c: &mut Company, line: &LineInfo, own: Option<&OwnLine>) -> Resu
     let caption = own.map(|o| o.caption()).filter(|c| !c.is_empty()).unwrap_or_else(|| super::specials::caption_of(line, &[&c.depot]));
     let runs: Vec<_> = line.tours.iter().filter(|t| t.runs).collect();
     c.lines.push(CompanyLine {
+        ai_only: false,
         name: line.name.clone(),
         number,
         numbers,
