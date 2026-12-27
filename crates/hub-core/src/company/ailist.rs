@@ -147,6 +147,11 @@ pub fn build(c: &Company, tours: &[TourPlan], ai: &AiLists, lines: &[LineFile]) 
         let rows: Vec<&str> = lf.text.split(NL).collect();
         let starts: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].trim().eq_ignore_ascii_case("[newtour]")).collect();
         let Some(&first) = starts.first() else { continue };
+        // (a line the company does not run stays the map's: its own AI list's buses)
+        let ours = c.lines.iter().any(|l| l.name.trim().eq_ignore_ascii_case(&line)) || planned.keys().any(|k| k.0 == line.to_lowercase());
+        if !ours {
+            continue;
+        }
         let mut kept: Vec<Vec<String>> = Vec::new();
         let mut changed = false;
         for (n, &s) in starts.iter().enumerate() {
@@ -245,7 +250,7 @@ fn line_files(vfs: &hub_omsi::Vfs, dir: &str, chrono: &[hub_omsi::map::ChronoDir
 }
 
 /// The folder written for the company `c`'s duty on `date` (`tours`, that day's plan) into
-/// openOMSI's content folder `content`: the game runs only the company's buses on its lines.
+/// openOMSI's content folder `content`: the company's lines run only its buses, the others the map's.
 pub fn write(c: &Company, tours: &[TourPlan], date: &str, vfs: &hub_omsi::Vfs, content: &Path) -> Result<Folder, String> {
     let day = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").map_err(|e| format!("date {date}: {e}"))?;
     let dir = map_rel(&c.map).ok_or_else(|| format!("no map folder in {}", c.map))?;
@@ -332,8 +337,8 @@ mod tests {
     }
 
     /// The company's tours keep a bus of their own - the planned one, with its number, plate
-    /// and livery - and every other bus tour is out of the game: a line the company does not
-    /// run at all switched off, one it runs part of cut down; other traffic stays.
+    /// and livery - and the rest of its lines' tours are out of the game; a line the company
+    /// does not run stays with the map's buses, and so does other traffic.
     #[test]
     fn only_the_company_s_buses_run_its_own_tours() {
         let c = company();
@@ -353,8 +358,9 @@ mod tests {
             LineFile { file: "Bahn.ttl".into(), text: ttl(&[("ICE", "Fernverkehr")]) },
         ];
         let f = build(&c, &plan, &ailists(), &lines);
-        assert_eq!((f.tours, f.taken_out), (3, 4));
-        assert_eq!(f.off, ["Linie9", "oo_12"]);
+        assert_eq!((f.tours, f.taken_out), (3, 2));
+        assert!(f.off.is_empty(), "the other lines run with the map's buses");
+        assert!(f.files.iter().all(|x| x.0 != "TTData/Linie9.ttl" && x.0 != "TTData/oo_12.ttl"));
         let groups = file(&f, "ailists_#upd.cfg");
         assert!(groups.contains("[aigroup_depot]\r\nOH_oo_77_1\r\nOur Depot\r\n\r\n[aigroup_depot_typgroup_2]\r\nVehicles\\MAN\\A20.bus\r\n101\tAPV 101\tAPV Gruen\r\n[end]"), "{groups}");
         assert!(groups.contains("OH_Linie5_3") && groups.contains("102\tAPV 102\tAPV Gruen"));
@@ -363,7 +369,7 @@ mod tests {
         let map_line = file(&f, "TTData/Linie5.ttl");
         assert!(map_line.starts_with("Time Table Line File") && map_line.contains("OH_Linie5_3") && map_line.contains("OH_Linie5_4") && !map_line.contains("[newtour]\r\n5\r\n"));
         assert!(f.files.iter().all(|x| x.0 != "TTData/Post.ttl" && x.0 != "TTData/Bahn.ttl"), "other traffic left as it is");
-        assert!(file(&f, "Chrono.cfg").contains("[deactivate_lines]\r\n2\r\nLinie9\r\noo_12\r\n"));
+        assert!(!file(&f, "Chrono.cfg").contains("[deactivate_lines]"));
     }
 
     /// The folder lies in the content folder's copy of the map, and goes with the game.
