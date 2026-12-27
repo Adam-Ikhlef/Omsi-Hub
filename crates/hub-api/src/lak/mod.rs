@@ -273,6 +273,77 @@ fn keep(args: &Value) -> Answer {
     Ok(json!({ "saved": p.saved }))
 }
 
+/// The layers of a contract's advert on the prepared bus, and the livery's name: a start the
+/// player moves into place. The colours and the emblem are the advertiser's own, always.
+fn advert(args: &Value) -> Answer {
+    use hub_core::company::adverts as ad;
+    let id = arg_str(args, "company");
+    let no = args.get("contract").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let vehicle = args.get("vehicle").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let found = crate::company::with(|s| {
+        let c = s.company.as_ref().filter(|c| c.id == id)?;
+        let k = c.adverts.contracts.iter().find(|k| k.no == no && k.running())?;
+        Some((k.clone(), c.vehicle(vehicle)?.number.clone()))
+    });
+    let Some((k, number)) = found else { return Err(tr("There is no such contract.")) };
+    let layers = advert_layers(&k.advertiser, &tr(&k.trade), k.kind, &prepare::dims()?);
+    Ok(json!({ "layers": layers, "name": ad::livery_name(&k, &number) }))
+}
+
+fn advert_layers(advertiser: &str, trade: &str, kind: hub_core::company::adverts::AdKind, dims: &model::BusDims) -> Vec<Layer> {
+    use hub_core::company::adverts::AdKind;
+    use model::{Coupling, Place, Side};
+    const COLOURS: [(&str, &str); 6] = [("#b3261e", "#ffffff"), ("#14508c", "#ffd54a"), ("#1f6b3a", "#ffffff"), ("#f2b705", "#1a1a1a"), ("#5b2a86", "#ffffff"), ("#111111", "#ff8a1f")];
+    const EMBLEMS: [&str; 5] = ["cirkel", "ster", "chevron", "golf", "ster8"];
+    let pick = advertiser.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    let ((ground, ink), emblem) = (COLOURS[pick % COLOURS.len()], EMBLEMS[pick % EMBLEMS.len()]);
+    let win = dims.window_height();
+    let at = |side: Side, y: f32, up: f32, width: f32| {
+        let x = match side {
+            Side::L => dims.min.x,
+            Side::R => dims.max.x,
+            _ => dims.middle_x(),
+        };
+        let mut p = Place::new(side, glam::Vec3::new(x, y, dims.min.z + up), width);
+        // (each side has its own decals)
+        p.mirror = Coupling::Single;
+        p
+    };
+    let shape = |name: &str, shape: &str, colour: &str, mut place: Place, height: f32| {
+        place.height_m = Some(height);
+        place.keep_ratio = false;
+        model::layer(name, Kind::Shape { shape: shape.into(), colour: colour.into(), outline: None, gradient: None, place })
+    };
+    let text = |words: &str, cm: f32, place: Place| {
+        model::layer(words, Kind::Text { text: words.into(), font: shapes::DEFAULT_FONT.into(), height_cm: cm, colour: ink.into(), outline: None, spacing: 0.0, gradient: None, place })
+    };
+    let mut layers = Vec::new();
+    if kind == AdKind::FullWrap {
+        layers.push(model::layer(advertiser, model::base_colour(ground)));
+    }
+    if kind == AdKind::Rear {
+        let (y, up, w) = (dims.min.y, win * 0.75, (dims.max.x - dims.min.x) * 0.8);
+        layers.push(shape(advertiser, "afgerond", ground, at(Side::A, y, up, w), 0.7));
+        layers.push(shape(advertiser, emblem, ink, at(Side::A, y, up + 0.22, 0.2), 0.2));
+        layers.push(text(advertiser, 14.0, at(Side::A, y, up - 0.02, w)));
+        layers.push(text(trade, 8.0, at(Side::A, y, up - 0.22, w)));
+        return layers;
+    }
+    let (y, up) = (dims.min.y + dims.length() * 0.5, win * 0.6);
+    for side in [Side::L, Side::R] {
+        let w = dims.length() * 0.55;
+        if kind == AdKind::Sides {
+            layers.push(shape(advertiser, "rechthoek", ground, at(side, y, up, w), 0.6));
+        }
+        // (the emblem at the banner's left as it is read from outside)
+        let left = if side == Side::L { w * 0.42 } else { -w * 0.42 };
+        layers.push(shape(advertiser, emblem, ink, at(side, y + left, up, 0.4), 0.4));
+        layers.push(text(advertiser, 22.0, at(side, y, up + 0.08, w)));
+        layers.push(text(trade, 11.0, at(side, y, up - 0.18, w)));
+    }
+    layers
+}
+
 // --- the model's rules ---------------------------------------------------------------------
 
 /// The quick livery applied to the project's layers (`model::apply_quick`, the bus prepared).
@@ -331,6 +402,7 @@ pub fn call(cmd: &str, args: &Value) -> Option<Answer> {
         "lak_name" => name_check(args),
         "lak_fonts" => fonts(),
         "lak_cost" => place::cost(args),
+        "lak_advert" => advert(args),
         "lak_place" => place::place(args),
         "lak_progress" => place::progress(),
         "lak_remove" => place::remove(args),
