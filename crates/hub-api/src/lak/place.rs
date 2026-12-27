@@ -15,6 +15,8 @@ struct Saving {
     project: Project,
     name: String,
     company: Option<(String, Option<u32>)>,
+    /// An advertising contract's livery: its number, and whether for all buses of the model.
+    advert: Option<(u32, bool)>,
     rx: Option<Receiver<export::Msg>>,
     job: Option<export::Job>,
     progress: (String, f32),
@@ -76,7 +78,9 @@ pub(super) fn place(args: &Value) -> Answer {
     if !p.bus.eq_ignore_ascii_case(&project.bus) {
         return Err(tr("Go back to your own bus to save the livery."));
     }
-    if let Some(id) = company_id.as_deref() {
+    let advert = args.get("advert").and_then(|a| Some((a.get("contract")?.as_u64()? as u32, a.get("all")?.as_bool()?)));
+    // (an advert is the advertiser's to pay for)
+    if let Some(id) = company_id.as_deref().filter(|_| advert.is_none()) {
         if let Some((company, cost, cash)) = company_cost(id, vehicle, &name).filter(|x| x.2 < x.1) {
             return Err(tr("%{company} has %{cash}: not enough for the livery (%{amount}). A loan on the company's Finances page helps.")
                 .replace("%{company}", &company)
@@ -164,7 +168,7 @@ pub(super) fn place(args: &Value) -> Answer {
     };
     project.name = name.clone();
     project.family = family;
-    let mut saving = Saving { project, name, company: company_id.map(|c| (c, vehicle)), rx: None, job: Some(job), progress: (String::from("Painting the textures…"), 0.0) };
+    let mut saving = Saving { project, name, company: company_id.map(|c| (c, vehicle)), advert, rx: None, job: Some(job), progress: (String::from("Painting the textures…"), 0.0) };
     let queued = in_game();
     if !queued {
         start(&mut saving);
@@ -234,7 +238,7 @@ pub(super) fn progress() -> Answer {
 /// The livery is in the game: kept in the project; for the bus company its design booked and
 /// its bus painted in it.
 fn saved(s: Saving, files: Vec<String>) -> Value {
-    let Saving { mut project, name, company, .. } = s;
+    let Saving { mut project, name, company, advert, .. } = s;
     project.placed = Some(hub_livery::placed_after(&project, files));
     project.saved = hub_livery::now_text();
     if let Ok(dir) = project_dir(&project.id) {
@@ -254,6 +258,18 @@ fn saved(s: Saving, files: Vec<String>) -> Value {
         let booked = company::with(|s| {
             if s.company.as_ref().is_none_or(|c| c.id != id) {
                 return None;
+            }
+            if let Some((no, all)) = advert {
+                use hub_core::company::adverts as ad;
+                let v = vehicle?;
+                // (another bus model chosen in the studio: not this contract's bus)
+                if !s.company.as_ref()?.vehicle(v)?.bus.eq_ignore_ascii_case(&bus) {
+                    return None;
+                }
+                let n = s.company.as_mut().map(|c| ad::put_on(c, no, v, all, &name))?;
+                company::changed(s);
+                let t = words::trf("The advert is on %{n} bus(es).", &[("n", &n.to_string())]);
+                return Some((t, Value::Null));
             }
             let cost = company::act(s, |c| co_livery::save_design(c, &name, &bus)).ok()?;
             let mut t = tr("'%{name}' is the company's livery: %{amount} for its design.").replace("%{name}", &name).replace("%{amount}", &eur(cost));

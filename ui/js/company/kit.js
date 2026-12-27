@@ -285,8 +285,8 @@ async function inEditor(page, opts) {
     onSaved: (done) => done?.popup && setCo({ popup: done.popup }),
   };
   if (what === 'livery') {
-    const [bus, paint, vehicle] = arg.split('|');
-    fn({ ...hooks, bus, paint: paint || '', vehicle: vehicle ? Number(vehicle) : undefined });
+    const [bus, paint, vehicle, contract, all] = arg.split('|');
+    fn({ ...hooks, bus, paint: paint || '', vehicle: vehicle ? Number(vehicle) : undefined, advert: contract ? { contract: Number(contract), all: all === '1' } : undefined });
   } else {
     fn({
       ...hooks,

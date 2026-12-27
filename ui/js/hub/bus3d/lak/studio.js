@@ -263,6 +263,8 @@ async function open(me) {
   me.name = me.project.naam || '';
   me.company = o.company || '';
   me.vehicle = o.vehicle ?? null;
+  me.advert = o.advert || null;
+  me.advertLaid = false;
   me.tick();
   await prepare(me);
 }
@@ -279,6 +281,17 @@ async function prepare(me) {
   if (!(p.lagen || []).length && p.start === 'effenKleuren' && prep.startColours?.length) {
     p.lagen = prep.startColours.map(([g, c]) => M.layer(g === 0 ? 'Body colour' : `${tr('Colour')} ${g + 1}`, M.groupColour(g, c)));
     touched(me);
+  }
+  // an advertising contract's decals, laid once, for the player to move into place
+  if (me.advert && !me.advertLaid) {
+    const a = await call('lak_advert', { company: me.company, contract: me.advert.contract, vehicle: me.vehicle }).catch((x) => (say(me, x.message || String(x), true), null));
+    if (!me.alive?.()) return;
+    if (a) {
+      me.advertLaid = true;
+      p.lagen = [...(p.lagen || []), ...a.layers];
+      me.name = a.name;
+      touched(me);
+    }
   }
   me.phase = 'ready';
   me.tick();
@@ -954,7 +967,7 @@ export function removeLayer(me, id) {
 
 // ------------------------------------------------------------ the save into the game
 async function cost(me) {
-  if (!me.company) return;
+  if (!me.company || me.advert) return;
   me.cost = await call('lak_cost', { company: me.company, vehicle: me.vehicle, name: me.name }).catch(() => null);
   me.tick();
 }
@@ -967,7 +980,7 @@ async function save(me) {
   if (check.error) return say(me, check.error, true);
   p.naam = name;
   try {
-    const r = await call('lak_place', { project: p, name, family: p.ookOp || [], company: me.company || '', vehicle: me.vehicle });
+    const r = await call('lak_place', { project: p, name, family: p.ookOp || [], company: me.company || '', vehicle: me.vehicle, advert: me.advert });
     me.saving = { text: r.text, f: 0 };
     me.tick();
   } catch (x) {
