@@ -553,7 +553,9 @@ select.co-field { appearance: none; -webkit-appearance: none; padding-right: 36p
 .co-order { display: flex; align-items: center; gap: 9px; height: 24px; font-size: var(--co-body); font-weight: 500; padding-left: 1px; }
 .co-adrow { position: relative; display: flex; justify-content: space-between; gap: 12px; min-height: 86px; margin: 0 10px 10px 0; padding: 10px 16px 10px 18px; border-radius: var(--hub-r); background: var(--hub-field); overflow: hidden; }
 .co-adrow::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--kind); }
-.co-adrow.running { min-height: 94px; }
+.co-adrow.running { min-height: 94px; flex: none; flex-direction: column; justify-content: flex-start; gap: 8px; }
+.co-adrow.running .l { flex: none; }
+.co-adrow .places { display: flex; flex-wrap: wrap; gap: 8px; }
 .co-adrow .l { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: var(--co-note); }
 .co-adrow .l b { font-size: var(--co-rows); line-height: 24px; }
 .co-adrow .l span { line-height: 22px; }
