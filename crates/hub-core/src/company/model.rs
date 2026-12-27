@@ -697,6 +697,9 @@ pub struct CompanyLine {
     pub numbers: Vec<String>,
     /// Made in the line editor.
     pub own: bool,
+    /// The map's AI bus line: the company's drivers run it, the player never.
+    #[serde(default)]
+    pub ai_only: bool,
     /// `#rrggbb` (the player's lines have one).
     #[serde(default)]
     pub colour: String,
