@@ -852,6 +852,8 @@ pub struct ServiceTour {
 pub struct ServiceLine {
     pub name: String,
     pub user_allowed: bool,
+    /// Only the AI drives it, with buses (`lines_for`): a line a company can run but not drive.
+    pub ai_bus: bool,
     /// The first and last stop of its longest trip.
     pub termini: Vec<String>,
     pub tours: Vec<ServiceTour>,
@@ -916,7 +918,7 @@ pub fn service_lines(tt: &Timetable, cal: &Calendar, date: NaiveDate) -> Vec<Ser
                 .collect();
             let longest = tours.iter().flat_map(|t| &t.trips).filter(|t| !t.stops.is_empty()).max_by_key(|t| t.stops.len());
             let termini = longest.map(|t| vec![t.from.clone(), t.terminus.clone()]).unwrap_or_default();
-            ServiceLine { name: l.name.clone(), user_allowed: l.user_allowed, termini, tours }
+            ServiceLine { name: l.name.clone(), ai_bus: false, user_allowed: l.user_allowed, termini, tours }
         })
         .collect()
 }
@@ -934,7 +936,34 @@ pub fn lines_for(vfs: &Vfs, map: &str, date: NaiveDate) -> Result<Vec<ServiceLin
         Some(p) => Calendar::parse(&CfgFile::read(p)?),
         None => Calendar::default(),
     };
-    Ok(service_lines(&tt, &cal, date))
+    let mut lines = service_lines(&tt, &cal, date);
+    mark_ai_bus(vfs, map, date, &mut lines);
+    Ok(lines)
+}
+
+/// Which of the lines the player may not drive are the AI's bus lines: every tour on a depot
+/// group of the AI lists whose vehicles are road vehicles (not trains, not delivery drones).
+fn mark_ai_bus(vfs: &Vfs, map: &str, date: NaiveDate, lines: &mut [ServiceLine]) {
+    let rel = map.replace('\\', "/");
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    let Some(map_dir) = vfs.resolve(&format!("{dir}/ailists.cfg")).and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
+    let copies: Vec<std::path::PathBuf> = vfs.bases().iter().filter_map(|b| crate::vfs::resolve_in(b, dir)).filter(|d| d.is_dir()).collect();
+    let ai = crate::map::AiLists::with_chrono(&map_dir, &crate::map::active_chrono_dirs_in(&copies, date));
+    let buses: Vec<String> = ai
+        .groups
+        .iter()
+        .filter(|g| g.is_depot && !g.typgroups.is_empty())
+        .filter(|g| {
+            g.typgroups.iter().all(|t| {
+                let f = t.file.to_lowercase();
+                (f.ends_with(".bus") || f.ends_with(".ovh")) && !f.contains("robot") && !f.contains("drohne") && !f.contains("drone")
+            })
+        })
+        .map(|g| g.name.trim().to_lowercase())
+        .collect();
+    for l in lines.iter_mut() {
+        l.ai_bus = !l.user_allowed && !l.tours.is_empty() && l.tours.iter().all(|t| buses.contains(&t.ai_group.trim().to_lowercase()));
+    }
 }
 
 /// The map's timetable on `date`: the TTData with the day's Chrono (its files, the lines it
