@@ -43,7 +43,7 @@ fn line_of(tours: &[(&str, i32, i32)]) -> LineInfo {
         next_run: None,
         trips: (0..n).map(|k| if k % 2 == 0 { tt(format!("5 {no}-{k}"), "A", "B", from + k * 60) } else { tt(format!("5 {no}-{k}"), "B", "A", from + k * 60) }).collect(),
     };
-    LineInfo { name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: tours.iter().map(tour).collect() }
+    LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: vec!["A".into(), "B".into()], tours: tours.iter().map(tour).collect() }
 }
 
 fn company() -> Company {
