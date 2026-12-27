@@ -91,6 +91,9 @@ pub struct Registry {
     pub global: String,
     pub next_id: u64,
     pub lines: Vec<LineDesign>,
+    /// The day the line editor last opened the map on: whose Chrono folders a save writes too.
+    #[serde(default)]
+    pub chrono_date: String,
     /// The depot files (by the name the depot groups give them) the line editor wrote its
     /// block into last time: a line deleted, or moved to another depot, takes its block out.
     pub depots: Vec<String>,
@@ -116,6 +119,7 @@ pub struct Registry {
 impl Default for Registry {
     fn default() -> Self {
         Registry {
+            chrono_date: String::new(),
             version: REGISTRY_VERSION,
             map: String::new(),
             global: String::new(),
@@ -2397,6 +2401,7 @@ pub fn export_to_map(content: &Path, map_dir: &Path, reg: &Registry) -> Result<(
     // (a line with a change waiting for its day: as it runs until then)
     let e = export(&reg.as_timetable(), &raw_tiles, &links, &stops)?;
     let files = write_export(&dir, &e, &crate::ttstore::keep_original)?;
+    crate::ttstore::mirror_chrono(content, map_dir, &folder, &reg.chrono_date, &e.files)?;
     Ok((e.tours.len(), files))
 }
 
