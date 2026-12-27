@@ -208,7 +208,7 @@ mod tests {
             trips: vec![trip(1, 3600.0, 5400.0, "A", "B"), trip(2, 5700.0, 7500.0, "B", "A"), trip(3, 7800.0, 9000.0, "A", "B")],
             ..Default::default()
         };
-        vec![LineInfo { name: "Linie5".into(), user_allowed: true, termini: Vec::new(), tours: vec![tour] }]
+        vec![LineInfo { ai_bus: false, name: "Linie5".into(), user_allowed: true, termini: Vec::new(), tours: vec![tour] }]
     }
 
     #[test]
