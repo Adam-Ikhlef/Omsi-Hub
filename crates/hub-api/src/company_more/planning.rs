@@ -765,6 +765,10 @@ fn duty_panel(c: &Company, p: &DayPlan, ti: usize, k: usize) -> Value {
     }
     let current = if t.by_player { Some(Who::Player) } else { d.who };
     let mut cands = vec![json!({ "who": "player", "name": tr("You"), "state": tr("Drive it yourself"), "tone": "dim", "swatch": "accent", "on": current == Some(Who::Player) })];
+    // (an AI line: the player is no candidate)
+    if co::plan::ai_only(c, &t.tour.line) {
+        cands.clear();
+    }
     for x in pl::candidates(c, p, ti, k) {
         let (s, tone) = fit_of(c, p, ti, k, x.id);
         let name = c.employee(x.id).map(|e| e.name.clone()).unwrap_or_default();
