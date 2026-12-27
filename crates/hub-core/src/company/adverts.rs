@@ -148,6 +148,18 @@ pub struct AdContract {
     /// Months paid so far, and when it ended (ran out or ended early).
     pub paid_months: u32,
     pub ended: Option<String>,
+    /// The buses the advert has been put on in the livery studio.
+    pub placed: Vec<Placed>,
+}
+
+/// A bus that wears its contract's advert: the livery it was given, and what it wore before.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Placed {
+    pub vehicle: u32,
+    pub name: String,
+    pub livery: String,
+    pub house: Option<String>,
 }
 
 impl AdContract {
@@ -266,6 +278,7 @@ pub fn draft(c: &Company, o: &AdOffer) -> Result<AdContract, &'static str> {
         return Err("The company has too few buses without an advert for this contract.");
     }
     Ok(AdContract {
+        placed: Vec::new(),
         no: 0,
         offer: o.no,
         advertiser: o.advertiser.clone(),
@@ -329,6 +342,7 @@ pub fn end_early(c: &mut Company, no: u32) -> Result<Cents, &'static str> {
     if let Some(x) = c.adverts.contracts.iter_mut().find(|x| x.no == no) {
         x.ended = Some(date);
     }
+    take_off(c, no);
     Ok(fee)
 }
 
@@ -350,6 +364,53 @@ pub fn month_end(c: &mut Company) {
             if x.paid_months >= x.months {
                 x.ended = Some(date.clone());
             }
+        }
+        take_off(c, k.no);
+    }
+}
+
+/// The name of the livery carrying contract `k`'s advert, after the bus it is first made on.
+pub fn livery_name(k: &AdContract, number: &str) -> String {
+    let name = format!("Ad {}-{} {}", k.no, number.trim(), k.advertiser);
+    name.chars().filter(|c| !r#"\\/:*?"<>|[]"#.contains(*c)).take(48).collect::<String>().trim().to_string()
+}
+
+/// The buses of contract `no` still without its advert that are of `vehicle`'s model.
+pub fn waiting_like(c: &Company, no: u32, vehicle: u32) -> Vec<u32> {
+    let Some(k) = c.adverts.contracts.iter().find(|k| k.no == no && k.running()) else { return Vec::new() };
+    let Some(bus) = c.vehicle(vehicle).map(|v| v.bus.clone()) else { return Vec::new() };
+    k.buses.iter().copied().filter(|id| !k.placed.iter().any(|p| p.vehicle == *id)).filter(|id| c.vehicle(*id).is_some_and(|v| v.held_on(&c.date) && v.bus.eq_ignore_ascii_case(&bus))).collect()
+}
+
+/// The livery `name`, made in the studio on `vehicle`, carries contract `no`'s advert: that bus
+/// wears it from now on, or (`all`) every bus of its model still waiting. Free of charge (the
+/// advertiser's foil). Returns how many buses.
+pub fn put_on(c: &mut Company, no: u32, vehicle: u32, all: bool, name: &str) -> usize {
+    let mut ids = waiting_like(c, no, vehicle);
+    if !all {
+        ids.retain(|id| *id == vehicle);
+    }
+    for id in &ids {
+        let Some(v) = c.fleet.iter_mut().find(|v| v.id == *id) else { continue };
+        let was = Placed { vehicle: *id, name: name.to_string(), livery: v.livery.clone(), house: v.house_livery.clone() };
+        v.livery = name.to_string();
+        v.house_livery = Some(name.to_string());
+        // (a painting still waiting in the workshop would paint over it)
+        c.site.jobs.retain(|j| !(j.vehicle == *id && j.kind == super::depot::JobKind::Paint && j.started.is_none()));
+        if let Some(k) = c.adverts.contracts.iter_mut().find(|k| k.no == no) {
+            k.placed.push(was);
+        }
+    }
+    ids.len()
+}
+
+/// An ended contract's advert comes off: each bus still wearing it gets what it wore before.
+fn take_off(c: &mut Company, no: u32) {
+    let Some(k) = c.adverts.contracts.iter_mut().find(|k| k.no == no && !k.running()) else { return };
+    for p in std::mem::take(&mut k.placed) {
+        if let Some(v) = c.fleet.iter_mut().find(|v| v.id == p.vehicle && v.livery == p.name) {
+            v.livery = p.livery;
+            v.house_livery = p.house;
         }
     }
 }
@@ -374,6 +435,21 @@ mod tests {
     fn signed(mut k: AdContract) -> AdContract {
         k.signed_by = "Luc".into();
         k
+    }
+
+    /// An advert goes on one bus or all of a model, and comes off when the contract ends.
+    #[test]
+    fn an_advert_is_put_on_and_taken_off() {
+        let mut c = company(1_000_000, 3);
+        let ids: Vec<u32> = c.fleet.iter().map(|v| v.id).collect();
+        let before = c.fleet[0].livery.clone();
+        c.adverts.contracts.push(AdContract { no: 1, buses: ids.clone(), per_bus: 100_00, months: 3, ..Default::default() });
+        assert_eq!(put_on(&mut c, 1, ids[0], false, "Ad A"), 1);
+        assert_eq!(waiting_like(&c, 1, ids[0]), ids[1..]);
+        assert_eq!(put_on(&mut c, 1, ids[1], true, "Ad B"), 2);
+        assert!(c.fleet.iter().all(|v| v.livery.starts_with("Ad ")));
+        end_early(&mut c, 1).unwrap();
+        assert!(c.fleet.iter().all(|v| v.livery == before));
     }
 
     #[test]
