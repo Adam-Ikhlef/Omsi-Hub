@@ -106,7 +106,22 @@ fn adverts(c: &Company) -> Value {
         .filter(|k| k.running())
         .map(|x| {
             let buses: Vec<String> = x.buses.iter().filter_map(|id| c.vehicle(*id)).map(|v| v.number.clone()).collect();
+            // the buses still to put it on: one by one, and each model's together
+            let mut place = Vec::new();
+            let mut models: Vec<String> = Vec::new();
+            for v in x.buses.iter().filter_map(|id| c.vehicle(*id)) {
+                let like = ad::waiting_like(c, x.no, v.id);
+                if !like.contains(&v.id) {
+                    continue;
+                }
+                place.push(json!({ "id": v.id, "all": false, "label": trf("Place on bus %{n}", &[("n", &v.number)]) }));
+                if like.len() > 1 && !models.contains(&v.bus) {
+                    models.push(v.bus.clone());
+                    place.push(json!({ "id": v.id, "all": true, "label": trf("All %{n} × %{bus} at once", &[("n", &like.len().to_string()), ("bus", &v.name)]) }));
+                }
+            }
             json!({
+                "place": place,
                 "no": x.no, "advertiser": x.advertiser, "tone": kind_tone(x.kind),
                 "what": format!("{}  ·  {}", tr(x.kind.label()), trf("buses %{list}", &[("list", &buses.join(", "))])),
                 "until": trf("%{amount} a month, until %{date}", &[("amount", &eur(x.monthly())), ("date", &day_label(&x.until))]),
@@ -378,6 +393,14 @@ pub fn act(s: &mut Session, what: &str, args: &Value) -> Option<Result<Value, St
             match apply(s, |c| market::set_number(c, id, Some(&number))) {
                 Ok(()) => Ok(json!({})),
                 Err(p) => popup(p),
+            }
+        }
+        "advert_place" => {
+            let no = args.get("no").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+            match c.vehicle(id).filter(|_| ad::waiting_like(&c, no, id).contains(&id)) {
+                Some(v) => Ok(json!({ "hand_over": format!("livery={}|{}|{}|{no}|{}", v.bus, v.livery, v.id, u8::from(all)) })),
+                None => Ok(json!({})),
             }
         }
         "advert_end" => {
