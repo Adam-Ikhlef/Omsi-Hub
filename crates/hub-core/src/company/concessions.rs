@@ -466,7 +466,7 @@ pub fn week_of(days: &[Vec<LineInfo>], line: &str) -> Week {
 /// specials, nor other operators' traffic - a timetable the player may not drive: `specials`).
 /// The Lines page offers only these (it offered the others too, and Apply refused them, Luc).
 pub fn is_line(c: &Company, l: &LineInfo) -> bool {
-    specials::line_kind(l, &[&c.depot]).line()
+    specials::line_kind(l, &[&c.depot]).line() || (l.ai_bus && specials::special_line(l, &[&c.depot]).is_none())
 }
 
 /// The held concession of a line.
@@ -605,10 +605,23 @@ fn new_tender(c: &mut Company, l: &LineInfo, opens_at: i64, renewal: bool) -> u3
 /// weeks (map lines the company does not run, the player's own left out), opening one after
 /// the other on the next days; renewals of the concessions ending soon; old results dropped;
 /// the lines won for a day to come taken on (`take_on`). Returns whether anything changed.
+/// The company's lines that are the map's AI bus lines, so marked.
+fn mark_ai_only(c: &mut Company, lines: &[LineInfo]) -> bool {
+    let mut changed = false;
+    for cl in c.lines.iter_mut().filter(|l| !l.own) {
+        if let Some(l) = lines.iter().find(|l| l.name.eq_ignore_ascii_case(&cl.name)) {
+            changed |= cl.ai_only != l.ai_bus;
+            cl.ai_only = l.ai_bus;
+        }
+    }
+    changed
+}
+
 pub fn refresh(c: &mut Company, lines: &[LineInfo]) -> bool {
     let r = rules_of(c);
     let mut changed = ensure(c);
     changed |= take_on(c, lines);
+    changed |= mark_ai_only(c, lines);
     changed |= mend_tenders(c, lines);
     // (a green contract's extension year first: it is not put out again)
     changed |= !bc::extend_due(c).is_empty();
@@ -713,7 +726,7 @@ fn mend_tenders(c: &mut Company, lines: &[LineInfo]) -> bool {
     let depot = c.depot.clone();
     let of = |name: &str| lines.iter().find(|l| l.name.eq_ignore_ascii_case(name));
     let before = c.concessions.tenders.len();
-    c.concessions.tenders.retain(|t| !t.open() || of(&t.line).is_none_or(|l| specials::line_kind(l, &[&depot]).line()));
+    c.concessions.tenders.retain(|t| !t.open() || of(&t.line).is_none_or(|l| specials::line_kind(l, &[&depot]).line() || (l.ai_bus && specials::special_line(l, &[&depot]).is_none())));
     let mut changed = before != c.concessions.tenders.len();
     for t in c.concessions.tenders.iter_mut().filter(|t| t.open()) {
         let Some(l) = of(&t.line) else { continue };
@@ -1188,6 +1201,7 @@ pub(crate) mod tests {
             km: 10.0,
         };
         LineInfo {
+            ai_bus: false,
             name: name.into(),
             user_allowed: true,
             termini: vec!["A".into(), "B".into()],
@@ -1210,6 +1224,21 @@ pub(crate) mod tests {
             out.extend(after_day(c, &date, &[], lines));
         }
         out
+    }
+
+    /// The AI's bus line is a company's to run, never the player's to drive.
+    #[test]
+    fn an_ai_bus_line_is_run_but_not_driven() {
+        let mut c = company(GameMode::Normal);
+        let mut l = line("251", "251", 1, true);
+        l.user_allowed = false;
+        assert!(!is_line(&c, &l));
+        l.ai_bus = true;
+        assert!(is_line(&c, &l));
+        c.lines.push(crate::company::model::CompanyLine { name: "251".into(), number: "251".into(), ..Default::default() });
+        refresh(&mut c, std::slice::from_ref(&l));
+        crate::company::plan::set_driver(&mut c, 0, "251", "1", 0, Some(crate::company::plan::Who::Player));
+        assert!(crate::company::plan::ai_only(&c, "251") && crate::company::plan::roster(&c, 0, "251", "1").is_none());
     }
 
     #[test]
