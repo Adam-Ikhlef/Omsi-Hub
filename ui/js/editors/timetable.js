@@ -28,7 +28,7 @@ async function load(file) {
   V.busy = true;
   redraw();
   try {
-    const d = await call('tt_load', { map: file });
+    const d = await call('tt_load', { map: file, date: S.choice?.date || '' });
     Object.assign(V, { data: d, loaded: file, line: 0, tour: 0, timesFor: null, dirty: new Set(), resetArmed: false });
   } catch (e) {
     status(e.message, true);
