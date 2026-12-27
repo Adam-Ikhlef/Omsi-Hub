@@ -64,6 +64,107 @@ pub fn keep_original(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The Chrono folder's name of a file read from `…/Chrono/<name>/TTData/<file>`.
+fn chrono_of(path: &Path) -> Option<(PathBuf, String)> {
+    let ttdata = path.parent()?;
+    let folder = ttdata.parent()?;
+    let same = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(n));
+    (same(ttdata, "TTData") && same(folder.parent()?, "Chrono")).then(|| Some((folder.to_path_buf(), folder.file_name()?.to_string_lossy().into_owned())))?
+}
+
+/// Every file of `from`, its folders too, copied into `to`.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)?.flatten() {
+        let (p, q) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy_tree(&p, &q)?;
+        } else {
+            std::fs::copy(&p, &q)?;
+        }
+    }
+    Ok(())
+}
+
+/// The content folder's copy of the map's Chrono folder `source`, made whole when it is not
+/// there (the game takes one folder of a name, so a part of one would hide the rest).
+fn chrono_copy(content: &Path, map_folder: &str, source: &Path, name: &str) -> Result<PathBuf, String> {
+    let dir = crate::paths::resolve_path(content, &format!("maps/{map_folder}/Chrono/{name}"));
+    if !dir.is_dir() {
+        let part = dir.with_file_name(format!("{name}.openomsi-part"));
+        let _ = std::fs::remove_dir_all(&part);
+        let made = copy_tree(source, &part)
+            .and_then(|()| std::fs::write(part.join(COPY_MARK), b"Chrono folder copied by the openOMSI launcher's timetable editor\n"))
+            .and_then(|()| std::fs::rename(&part, &dir));
+        if let Err(e) = made {
+            let _ = std::fs::remove_dir_all(&part);
+            return Err(format!("{}: {e}", dir.display()));
+        }
+    }
+    Ok(dir)
+}
+
+/// The Chrono folders of the content folder's copy of the map as they were before the editors.
+fn reset_chrono(content: &Path, map_folder: &str) -> usize {
+    let chrono = crate::paths::resolve_path(content, &format!("maps/{map_folder}/Chrono"));
+    let mut n = 0;
+    for dir in std::fs::read_dir(&chrono).into_iter().flatten().flatten().map(|e| e.path()) {
+        if dir.join(COPY_MARK).is_file() {
+            n += usize::from(std::fs::remove_dir_all(&dir).is_ok());
+            continue;
+        }
+        for p in std::fs::read_dir(crate::paths::resolve_path(&dir, "TTData")).into_iter().flatten().flatten().map(|e| e.path()) {
+            if let Some(orig) = p.to_str().and_then(|s| s.strip_suffix(".orig")) {
+                n += usize::from(std::fs::rename(&p, orig).is_ok());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(&chrono);
+    n
+}
+
+/// The line editor's files that an active Chrono folder has too, written there as well (the
+/// game reads that one): what it wrote there before put back first.
+pub fn mirror_chrono(content: &Path, map_dir: &Path, map_folder: &str, date: &str, files: &[(String, String)]) -> Result<(), String> {
+    const LIST: &str = ".omsihub-mirrored";
+    let here = crate::paths::resolve_path(content, &format!("maps/{map_folder}"));
+    for dir in std::fs::read_dir(crate::paths::resolve_path(&here, "Chrono")).into_iter().flatten().flatten().map(|e| e.path()) {
+        let tt = crate::paths::resolve_path(&dir, "TTData");
+        for name in std::fs::read_to_string(dir.join(LIST)).unwrap_or_default().lines().filter(|n| !n.trim().is_empty()) {
+            let p = crate::paths::resolve_path(&tt, name);
+            let orig = PathBuf::from(format!("{}.orig", p.display()));
+            if orig.is_file() {
+                std::fs::copy(&orig, &p).map_err(|e| format!("{name}: {e}"))?;
+            }
+        }
+        let _ = std::fs::remove_file(dir.join(LIST));
+    }
+    let Ok(day) = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d") else { return Ok(()) };
+    let mut copies = vec![map_dir.to_path_buf()];
+    if here.is_dir() && here != map_dir {
+        copies.insert(0, here);
+    }
+    for c in hub_omsi::map::active_chrono_dirs_in(&copies, day) {
+        let tt = crate::paths::resolve_path(&c.path, "TTData");
+        let same: Vec<&(String, String)> =
+            files.iter().filter(|(n, _)| (n.to_lowercase().ends_with(".ttl") || n.to_lowercase().ends_with(".ttp")) && crate::paths::resolve_path(&tt, n).is_file()).collect();
+        if same.is_empty() {
+            continue;
+        }
+        let dir = if c.path.starts_with(content) { c.path.clone() } else { chrono_copy(content, map_folder, &c.path, &c.name)? };
+        let mut list = String::new();
+        for (name, text) in same {
+            let target = crate::paths::resolve_path(&crate::paths::resolve_path(&dir, "TTData"), name);
+            keep_original(&target)?;
+            write_text(&target, text).map_err(|e| format!("{name}: {e}"))?;
+            list.push_str(name);
+            list.push('\n');
+        }
+        std::fs::write(dir.join(LIST), list).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Where a map's line is written (`line_path` where it was read, `file` its file name): in
 /// place when the map lies unpacked in the content folder (backed up as `<file>.orig` the
 /// first time), else in the content folder's copy of its `TTData`.
@@ -71,6 +172,13 @@ pub fn save_target(content: &Path, line_path: &Path, file: &str, map_folder: &st
     if in_content(content, line_path) {
         keep_original(line_path)?;
         return Ok(line_path.to_path_buf());
+    }
+    // (a Chrono folder's line: the game reads it there, over the TTData's)
+    if let Some((source, name)) = chrono_of(line_path) {
+        let dir = chrono_copy(content, map_folder, &source, &name)?;
+        let target = crate::paths::resolve_path(&dir, "TTData").join(file);
+        keep_original(&target)?;
+        return Ok(target);
     }
     Ok(make_copy(content, map_folder, original_ttdata)?.join(file))
 }
@@ -95,6 +203,7 @@ pub fn ttdata_dir(content: &Path, map_dir: &Path, map_folder: &str) -> Result<Pa
 /// Returns what was done: the copy removed (None), or how many files were put back - the page
 /// words it (its texts translated, `RESET_*`).
 pub fn reset_timetable(content: &Path, map_dir: &Path, map_folder: &str) -> Result<Option<usize>, String> {
+    let chrono = reset_chrono(content, map_folder);
     let copy = copy_dir(content, map_folder);
     if copy.join(COPY_MARK).is_file() {
         std::fs::remove_dir_all(&copy).map_err(|e| e.to_string())?;
@@ -114,6 +223,7 @@ pub fn reset_timetable(content: &Path, map_dir: &Path, map_folder: &str) -> Resu
         // of them goes, so that it keeps each one anew when it writes it again)
         let _ = std::fs::remove_file(own.join(crate::lines::MAP_MANIFEST));
     }
+    restored += chrono;
     if restored > 0 {
         Ok(Some(restored))
     } else {
@@ -283,5 +393,29 @@ mod tests {
         assert!(reset_timetable(&content, &map, "Mod").is_ok());
         assert_eq!(std::fs::read_to_string(&line).unwrap(), "own");
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod chrono_tests {
+    use super::*;
+
+    /// A Chrono folder's line is written into a whole copy of that folder, and reset takes it.
+    #[test]
+    fn a_chrono_line_is_written_into_its_folder() {
+        let root = std::env::temp_dir().join(format!("hub-core-chrono-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (content, map) = (root.join("content"), root.join("omsi/maps/Town"));
+        let source = map.join("Chrono/New");
+        std::fs::create_dir_all(source.join("TTData")).unwrap();
+        std::fs::write(source.join("Chrono.cfg"), "[name]\r\nNew\r\n").unwrap();
+        std::fs::write(source.join("TTData/7.ttl"), "old").unwrap();
+        let target = save_target(&content, &source.join("TTData/7.ttl"), "7.ttl", "Town", &map.join("TTData")).unwrap();
+        assert!(target.starts_with(&content) && content.join("maps/Town/Chrono/New/Chrono.cfg").is_file());
+        std::fs::write(&target, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(source.join("TTData/7.ttl")).unwrap(), "old");
+        assert_eq!(reset_chrono(&content, "Town"), 1);
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
