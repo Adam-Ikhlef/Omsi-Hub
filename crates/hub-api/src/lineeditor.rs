@@ -557,7 +557,14 @@ impl LineEditorView {
         self.stops.clear();
         self.map_calendar = hub_omsi::map::Calendar::load(&self.map_dir).unwrap_or_default();
         let tiles = omsi_map::GlobalCfg::load(&self.global).map(|g| g.raw_tiles).unwrap_or_default();
-        let tt = hub_omsi::timetable::Timetable::load(&hub_omsi::vfs::find_child(&self.map_dir, "TTData").unwrap_or_else(|| self.map_dir.join("TTData")));
+        let day = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").unwrap_or_else(|_| chrono::Local::now().date_naive());
+        self.reg.chrono_date = day.format("%Y-%m-%d").to_string();
+        let copies: Vec<std::path::PathBuf> = core::paths::vfs()
+            .zip(std::path::Path::new(file).parent())
+            .map(|(v, d)| v.bases().iter().filter_map(|b| hub_omsi::vfs::resolve_in(b, &d.to_string_lossy())).filter(|d| d.is_dir()).collect())
+            .unwrap_or_else(|| vec![self.map_dir.clone()]);
+        let ttdata = hub_omsi::vfs::find_child(&self.map_dir, "TTData").unwrap_or_else(|| self.map_dir.join("TTData"));
+        let tt = hub_omsi::timetable::Timetable::load_all(&ttdata, &hub_omsi::map::all_chrono_dirs_in(&copies), day);
         self.names = stop_names(&tt.bus_stops, &tiles);
         // (the map's own lines, and each one edited as the game runs it now)
         self.map_rows = maplines::map_rows(&tt);

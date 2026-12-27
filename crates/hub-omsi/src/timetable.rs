@@ -256,6 +256,17 @@ impl Timetable {
         tt
     }
 
+    /// The timetable as an editor shows it: the TTData and every Chrono folder's, those of
+    /// other times too. Of files with one name, the Chrono folder's active on `date` wins, then
+    /// the TTData's, then another time's; no line is left out for being switched off.
+    pub fn load_all(dir: &Path, chrono: &[crate::map::ChronoDir], date: chrono::NaiveDate) -> Timetable {
+        let tt_of = |active: bool| chrono.iter().filter(move |c| c.active_on(date) == active).filter_map(|c| find_child(&c.path, "TTData"));
+        let mut dirs: Vec<PathBuf> = tt_of(false).collect();
+        dirs.push(dir.to_path_buf());
+        dirs.extend(tt_of(true));
+        Timetable::from_dirs(&dirs)
+    }
+
     /// The files of `dirs`, a later folder's taking the place of an earlier one's (by their
     /// names in any case), its links and stops added.
     fn from_dirs(dirs: &[PathBuf]) -> Timetable {

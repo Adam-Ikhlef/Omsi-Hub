@@ -318,6 +318,11 @@ pub fn active_chrono_dirs(map_dir: &Path, date: NaiveDate) -> Vec<ChronoDir> {
 /// reads them from its content folder and the OMSI 2 folder together. Omsi-Hub's own
 /// ([`HUB_CHRONO`]) left out.
 pub fn active_chrono_dirs_in(map_dirs: &[PathBuf], date: NaiveDate) -> Vec<ChronoDir> {
+    all_chrono_dirs_in(map_dirs).into_iter().filter(|c| c.active_on(date)).collect()
+}
+
+/// Every Chrono folder of the map's copies, of any time, in the order they apply.
+pub fn all_chrono_dirs_in(map_dirs: &[PathBuf]) -> Vec<ChronoDir> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for map_dir in map_dirs {
         let Some(chrono) = find_child(map_dir, "Chrono").filter(|p| p.is_dir()) else { continue };
@@ -331,7 +336,7 @@ pub fn active_chrono_dirs_in(map_dirs: &[PathBuf], date: NaiveDate) -> Vec<Chron
         }
     }
     dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
-    dirs.iter().filter_map(|d| ChronoDir::read(d)).filter(|c| c.active_on(date)).collect()
+    dirs.iter().filter_map(|d| ChronoDir::read(d)).collect()
 }
 
 /// The lines the active Chrono folders switch off (each once, as the first names it).
