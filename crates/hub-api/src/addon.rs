@@ -188,10 +188,11 @@ pub fn write_texts(plugin_dir: &Path) {
 pub fn ready(plugins: &Path) -> Option<PathBuf> {
     let st = install::status(plugins);
     match st.state {
-        install::State::On => {}
         install::State::Off => return None,
-        install::State::Missing | install::State::Outdated => match install::install(plugins) {
-            Ok(_) => hub_core::log_line(&format!("plugin: {} put into {}", install::VERSION, plugins.display())),
+        // (on too: only the files that differ are written, so a build of the same version with
+        // changed scripts reaches the game)
+        install::State::On | install::State::Missing | install::State::Outdated => match install::install(plugins) {
+            Ok(_) => hub_core::log_line(&format!("plugin: {} ready in {}", install::VERSION, plugins.display())),
             Err(e) => {
                 hub_core::log_line(&format!("plugin: not put into {}: {e}", plugins.display()));
                 return None;
