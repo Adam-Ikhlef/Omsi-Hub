@@ -20,31 +20,25 @@ local function duty()
   return omsi.duty and omsi.duty.get and omsi.duty.get()
 end
 
--- the names of every stop of every trip of the duty
-local function names(d)
-  local out, seen = {}, {}
-  local function add(stops)
-    for _, s in ipairs(stops or {}) do
-      local n = trim(s.name)
-      if n ~= "" and not seen[n] then
-        seen[n] = true
-        out[#out + 1] = n
-      end
+-- The stops of the trip now are asked for, trip by trip. Never `duty.trip_stops`: openOMSI
+-- builds every trip of the duty for each call of it, and a loop over them ran past the 50 ms a
+-- call may take, which switches the whole plugin off.
+local want, seen = {}, {}
+local function add(stops)
+  local new = false
+  for _, s in ipairs(stops or {}) do
+    local n = trim(s.name)
+    if n ~= "" and not seen[n] then
+      seen[n], new = true, true
+      want[#want + 1] = n
     end
   end
-  if omsi.duty.trip_stops then
-    for i = 1, 80 do
-      local stops = omsi.duty.trip_stops(i)
-      if not stops then break end
-      add(stops)
-    end
-  end
-  if d.next_stop then add({ d.next_stop }) end
-  return out
+  return new
 end
 
-local started = false
+local started, list_text = false, nil
 
+-- one job a call: the trip's names asked for, or else the list read
 function M.look()
   if not (omsi.files and omsi.files.read and omsi.json and omsi.json.decode) then return end
   if not started then
@@ -52,29 +46,25 @@ function M.look()
     log("announcement script running; audio.play " .. ((omsi.audio and omsi.audio.play) and "available" or "MISSING"))
   end
   local d = duty()
-  if not d then
-    log("no duty yet: nothing to announce")
-  else
-    local key = tostring(d.line) .. "|" .. tostring(d.tour)
-    if key ~= asked then
-      local want = names(d)
-      if #want == 0 then
-        log("the duty has no stop names")
-      else
-        local ok, why = omsi.files.write("announce_want.json", json.encode({ names = want }))
-        if ok == true then
-          asked, sent = key, true
-          log("asked for " .. #want .. " stops of line " .. tostring(d.line) .. ", tour " .. tostring(d.tour))
-        else
-          log("stop names not written: " .. tostring(why))
-        end
-      end
+  if not d then return log("no duty yet: nothing to announce") end
+  local key = tostring(d.line) .. "|" .. tostring(d.tour) .. "|" .. tostring(d.trip)
+  if key ~= asked and omsi.duty.stops then
+    if add(omsi.duty.stops()) then sent = false end
+    if #want == 0 then return log("the trip has no stop names") end
+    if not sent then
+      local ok, why = omsi.files.write("announce_want.json", json.encode({ names = want }))
+      if ok ~= true then return log("stop names not written: " .. tostring(why)) end
+      log("asked for " .. #want .. " stops (line " .. tostring(d.line) .. ", tour " .. tostring(d.tour) .. ", trip " .. tostring(d.trip) .. ")")
     end
+    asked, sent = key, true
+    return
   end
   if sent then
     local text = omsi.files.read("announce.json")
-    local ok, v = pcall(omsi.json.decode, text or "")
-    if ok and type(v) == "table" then list = v end
+    if text and text ~= list_text then
+      local ok, v = pcall(omsi.json.decode, text)
+      if ok and type(v) == "table" then list, list_text = v, text end
+    end
   end
 end
 
