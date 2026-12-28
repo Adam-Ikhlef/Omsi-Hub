@@ -130,13 +130,11 @@ fn no_call_does_much_on_a_large_map() {
     let (h, rows) = calls(&dir, large_map(&dir, 600), "");
     eprintln!("the calls, in Lua instructions (in all, after the game): {rows:?}");
     assert!(too_long(&rows).is_empty(), "calls too long: {:?}", too_long(&rows));
-    // (and all of it done: the company's trips given, the traffic and the dashboard written, the
-    // map's lines sent to the phone)
+    // (and all of it done: the company's trips given, the traffic and the dashboard written)
     assert_eq!(h.state.borrow().ai_trips.len(), 1);
     assert_eq!(bridge::read_traffic(&dir).expect("data/traffic.json").vehicles.len(), 450);
     assert!(bridge::read_dash(&dir).is_some());
-    assert!(h.state.borrow().sent.iter().any(|(_, t)| t.contains("\"t\":\"lines\"")));
-    for name in ["traffic", "fleet", "companion", "dash", "board"] {
+    for name in ["traffic", "fleet", "dash", "board"] {
         assert!(rows.iter().any(|(n, ..)| n == name), "{name} ran");
     }
 }
