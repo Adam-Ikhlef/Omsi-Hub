@@ -7,6 +7,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 
 use crate::online::tr;
 use serde_json::{json, Value};
@@ -142,27 +143,46 @@ fn sentence(name: &str) -> String {
     format!("Next stop: {name}.")
 }
 
+/// How long Piper may take for one clip before it is stopped (a slow PC, a first start).
+const PIPER_TIME: Duration = Duration::from_secs(90);
+
 fn speak(text: &str, to: &Path) -> Result<(), String> {
     let part = to.with_extension("part");
+    let _ = std::fs::remove_file(&part);
+    // (into a file, not a pipe: it can be read however Piper ends)
+    let said = home().join("piper.log");
+    let errors = std::fs::File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?;
     let mut cmd = Command::new(piper());
-    cmd.arg("--model").arg(model()).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd.arg("--model").arg(model()).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Piper: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Piper did not start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(format!("{text}\n").as_bytes()).map_err(|e| format!("Piper: {e}"))?;
     }
-    let done = child.wait_with_output().map_err(|e| format!("Piper: {e}"))?;
-    if !done.status.success() || !part.is_file() {
-        let said = String::from_utf8_lossy(&done.stderr);
-        let mut last: Vec<&str> = said.lines().rev().take(3).collect();
-        last.reverse();
-        return Err(format!("Piper: {} {}", done.status, last.join(" | ")));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| format!("Piper: {e}"))? {
+            Some(status) => break Some(status),
+            None if start.elapsed() > PIPER_TIME => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    if status.is_some_and(|s| s.success()) && part.is_file() {
+        return std::fs::rename(&part, to).map_err(|e| e.to_string());
     }
-    std::fs::rename(&part, to).map_err(|e| e.to_string())
+    let said = String::from_utf8_lossy(&std::fs::read(said).unwrap_or_default()).into_owned();
+    let mut last: Vec<&str> = said.lines().rev().take(3).collect();
+    last.reverse();
+    let how = status.map_or_else(|| format!("not finished after {} s, stopped", PIPER_TIME.as_secs()), |s| s.to_string());
+    Err(format!("Piper: {how} {}", last.join(" | ")))
 }
 
 /// A drive starts with the plugin in `plugin_dir`: its stop names are answered from now on.
@@ -183,20 +203,36 @@ pub fn drive(plugin_dir: &Path) {
             if let Some(dir) = dir {
                 serve(&dir);
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            std::thread::sleep(Duration::from_secs(1));
         });
     });
+}
+
+/// The stops the plugin asks for, a new request written into the log (and one that cannot be read).
+fn wanted(plugin_dir: &Path, data: &Path) -> Vec<String> {
+    static SEEN: Mutex<String> = Mutex::new(String::new());
+    let Ok(bytes) = std::fs::read(data.join("announce_want.json")) else { return Vec::new() };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let names: Result<Vec<String>, String> = serde_json::from_str::<Value>(&text)
+        .map_err(|e| e.to_string())
+        .and_then(|v| Ok(v.get("names").and_then(Value::as_array).ok_or("no list of names")?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()));
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = format!("{}|{text}", plugin_dir.display());
+    if *seen != key {
+        *seen = key;
+        match &names {
+            Ok(n) => note(plugin_dir, &format!("request read: {} stops", n.len())),
+            Err(e) => note(plugin_dir, &format!("request not understood: {e}")),
+        }
+    }
+    names.unwrap_or_default()
 }
 
 /// One look at what the plugin wants: the missing clips made one by one (a few at a time, so the
 /// first stops can be heard early), and the list written when it changed.
 fn serve(plugin_dir: &Path) {
     let data = plugin_dir.join("data");
-    let names: Vec<String> = std::fs::read_to_string(data.join("announce_want.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| Some(v.get("names")?.as_array()?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()))
-        .unwrap_or_default();
+    let names = wanted(plugin_dir, &data);
     let folder = data.join("announce");
     let ready = installed() && on();
     let mut files = BTreeMap::new();
@@ -209,6 +245,7 @@ fn serve(plugin_dir: &Path) {
                 continue;
             }
             made += 1;
+            note(plugin_dir, &format!("making the clip for \"{name}\""));
             if let Err(e) = speak(&sentence(name), &path) {
                 note(plugin_dir, &format!("clip for \"{name}\" failed: {e}"));
                 state().error = e;
@@ -231,6 +268,16 @@ fn serve(plugin_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_is_read_and_logged() {
+        let dir = std::env::temp_dir().join(format!("hub-announce-want-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data/announce_want.json"), r#"{"names":["Wallstrasse","Egerstra\u00dfe"]}"#).unwrap();
+        assert_eq!(wanted(&dir, &dir.join("data")), ["Wallstrasse", "Egerstraße"]);
+        assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 2 stops"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_stop_has_one_clip_and_one_line() {
