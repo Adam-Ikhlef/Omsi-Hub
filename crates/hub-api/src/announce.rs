@@ -57,6 +57,17 @@ fn on() -> bool {
     !home().join("off").exists()
 }
 
+/// The announcements' log of a drive, Omsi-Hub's lines and the plugin's together.
+const LOG: &str = "announce.log";
+
+/// A line into the drive's log (`<plugin>/data/announce.log`).
+fn note(plugin_dir: &Path, text: &str) {
+    let path = plugin_dir.join("data").join(LOG);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} Omsi-Hub: {text}", chrono::Local::now().format("%H:%M:%S"));
+    }
+}
+
 pub fn call(cmd: &str, args: &Value) -> Answer {
     match cmd {
         "addon_announce_state" => {}
@@ -84,7 +95,7 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
         _ => return Err(format!("unknown command: {cmd}")),
     }
     let s = state();
-    Ok(json!({ "supported": cfg!(windows), "installed": installed(), "on": on(), "busy": s.busy, "error": s.error }))
+    Ok(json!({ "supported": cfg!(windows), "installed": installed(), "on": on(), "busy": s.busy, "error": s.error, "log": s.plugin.as_ref().map(|p| p.join("data").join(LOG)) }))
 }
 
 fn download(url: &str) -> Result<Vec<u8>, String> {
@@ -134,7 +145,7 @@ fn sentence(name: &str) -> String {
 fn speak(text: &str, to: &Path) -> Result<(), String> {
     let part = to.with_extension("part");
     let mut cmd = Command::new(piper());
-    cmd.arg("--model").arg(model()).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg("--model").arg(model()).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -144,9 +155,12 @@ fn speak(text: &str, to: &Path) -> Result<(), String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(format!("{text}\n").as_bytes()).map_err(|e| format!("Piper: {e}"))?;
     }
-    let status = child.wait().map_err(|e| format!("Piper: {e}"))?;
-    if !status.success() {
-        return Err(format!("Piper: {status}"));
+    let done = child.wait_with_output().map_err(|e| format!("Piper: {e}"))?;
+    if !done.status.success() || !part.is_file() {
+        let said = String::from_utf8_lossy(&done.stderr);
+        let mut last: Vec<&str> = said.lines().rev().take(3).collect();
+        last.reverse();
+        return Err(format!("Piper: {} {}", done.status, last.join(" | ")));
     }
     std::fs::rename(&part, to).map_err(|e| e.to_string())
 }
@@ -155,7 +169,14 @@ fn speak(text: &str, to: &Path) -> Result<(), String> {
 pub fn drive(plugin_dir: &Path) {
     // (an earlier duty's names are not this drive's)
     let _ = std::fs::remove_file(plugin_dir.join("data").join("announce_want.json"));
+    let _ = std::fs::remove_file(plugin_dir.join("data").join("announce.json"));
     state().plugin = Some(plugin_dir.to_path_buf());
+    // (a log per drive, the one before it kept)
+    let data = plugin_dir.join("data");
+    let _ = std::fs::create_dir_all(&data);
+    let _ = std::fs::rename(data.join(LOG), data.join("announce-previous.log"));
+    let script = plugin_dir.join("announce.lua").is_file() && std::fs::read_to_string(plugin_dir.join("main.lua")).is_ok_and(|t| t.contains("require(\"announce\")"));
+    note(plugin_dir, &format!("drive starts. Piper and voice installed: {}, switched on: {}, plugin script in place: {script}", installed(), on()));
     WORKER.call_once(|| {
         std::thread::spawn(|| loop {
             let dir = state().plugin.clone();
@@ -189,16 +210,21 @@ fn serve(plugin_dir: &Path) {
             }
             made += 1;
             if let Err(e) = speak(&sentence(name), &path) {
+                note(plugin_dir, &format!("clip for \"{name}\" failed: {e}"));
                 state().error = e;
                 continue;
             }
+            note(plugin_dir, &format!("clip made for \"{name}\": {file}"));
         }
         files.insert(name.clone(), format!("data/announce/{file}"));
     }
     let list = json!({ "on": ready, "files": files }).to_string();
     let path = data.join("announce.json");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(list.as_str()) && data.is_dir() {
-        let _ = put(&path, list.as_bytes());
+        match put(&path, list.as_bytes()) {
+            Ok(()) => note(plugin_dir, &format!("list written: on = {ready}, {} of {} stops have a clip", files.len(), names.len())),
+            Err(e) => note(plugin_dir, &format!("list not written: {e}")),
+        }
     }
 }
 

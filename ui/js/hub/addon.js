@@ -43,6 +43,7 @@ function Announcements() {
       ? html`<${Switch} checked=${s.on} label="Announce the next stop" onChange=${(on) => call('addon_announce_set', { on }).then(setS)} />`
       : html`<${Button} icon="download" label=${s.busy ? 'Downloading…' : 'Download the voice (about 90 MB)'} disabled=${s.busy} onClick=${() => call('addon_announce_install').then(setS)} />`}
     ${s.error && html`<p class="small bad" style="margin:4px 0 0">${s.error}</p>`}
+    ${s.log && html`<p class="muted small" style="margin:4px 0 0;user-select:text;word-break:break-all">Log: ${s.log}</p>`}
   </div>`;
 }
 
