@@ -18,8 +18,6 @@
 --   data/traffic.json     plugin -> Omsi-Hub: the game's traffic, for the fleet map (traffic.lua)
 --   data/dash.json        plugin -> Omsi-Hub: the live dashboard of every drive (dash.lua)
 --   data/pos.json         plugin -> Omsi-Hub: where the bus is, thirty times a second (dash.lua)
---   data/companion.json   Omsi-Hub -> plugin: the phone's commands (companion.lua, which sends
---                         the game to Omsi-Hub's companion server by UDP)
 -- A game without the file functions gets the handshake and the reports in its log instead.
 
 local VERSION = "1.18.2"
@@ -421,28 +419,8 @@ messages.setup(tr, { send = send_out, issued = issued, assignment = assignment, 
   trip_ended(run, { trip = d.trip, how = how, delay = delay() })
 end })
 
--- the phone and tablet companion (companion.lua): what the phone shows, what it may do
-local companion = require("companion")
 -- (the duty order signed: further down, with the panel's clicks)
 local accepted
-companion.setup({
-  signon = signon, messages = messages, issued = issued,
-  accept = function()
-    if not (assignment and signon.stage == "order") then return false end
-    signon.click("accept", accepted)
-    ibis_rule()
-    panel()
-    return true
-  end,
-  drive_free = function()
-    state.started = true
-    signon.skip()
-    if duty_now() and has["duty.finish"] then omsi.duty.finish() end
-    ibis_rule()
-    panel()
-  end,
-  changed = function() panel() end,
-})
 
 omsi.on("duty", function(line, tour)
   -- (a short-turn takes the same duty again at its next trip: no new duty)
@@ -487,7 +465,6 @@ end)
 omsi.on("stop_depart", function(_, _, number, d)
   announce.depart()
   trip.depart(number, d)
-  companion.stop_depart(number, d)
 end)
 omsi.on("jolt", function() trip.jolt() end)
 omsi.on("crash", function() trip.crash() end)
@@ -499,7 +476,7 @@ omsi.on("red_light", function(kmh) watch.red_light(kmh) end)
 local editor_opened = false
 
 -- the game busy - a frame long after the one before (the world just loaded, or the game
--- hitched): what can wait (the phone companion, the fleet map's traffic) waits until the frames
+-- hitched): what can wait (the fleet map's traffic) waits until the frames
 -- have come smoothly for a few seconds. openOMSI stops a plugin whose one call runs longer than
 -- 50 ms, and while the game still loads beside it every call of the plugin takes longer. (In
 -- real time: the game gives a frame at most a tenth of a second of its own.)
@@ -564,7 +541,6 @@ local function free_drive()
 end
 
 omsi.on("vehicle", function(name)
-  companion.vehicle()
   if name then display_font() end
   if name then free_drive() end
   -- (the notices once the player is in the bus and sees them)
@@ -705,10 +681,6 @@ traffic.setup(has)
 -- (twice a second: the game read, the file's text made and the file written, each in a call)
 omsi.every(0.5, function() if calm() then traffic.tick(0.5, now(), clock()) end end, "traffic")
 omsi.every(5, live_notices, "notices")
-omsi.every(1, companion.alive, "companion alive")
-omsi.every(0.25, function() if calm() then companion.look() end end, "companion look")
-omsi.every(0.25, function() if calm() then companion.tick(0.25) end end, "companion")
-omsi.every(0.1, function() if calm() then companion.screen() end end, "companion screen")
 omsi.every(2, messages.read, "messages")
 -- (not while the game loads: a slow call then would switch the whole plugin off)
 omsi.every(2, function() if calm() then announce.look() end end, "announcements")
