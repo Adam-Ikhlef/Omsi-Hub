@@ -449,6 +449,7 @@ omsi.on("trip_done", function(n, how, driving, comfort, tickets)
 end)
 
 omsi.on("stop_arrive", function(_, _, number, d)
+  announce.arrive(number)
   trip.arrive(number, d)
   messages.arrive(number)
   -- (the part ends at a relief on the way: the trip ends here, the next part or the duty's end)

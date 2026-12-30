@@ -137,10 +137,9 @@ fn clip(name: &str) -> String {
     format!("{}.wav", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// What is said for a stop. (One line: Piper speaks a line at a time.)
-fn sentence(name: &str) -> String {
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("Next stop: {name}.")
+/// A sentence the plugin asks for, as it is spoken. (One line: Piper speaks a line at a time.)
+fn sentence(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// How long Piper may take for one clip before it is stopped (a slow PC, a first start).
@@ -221,7 +220,7 @@ fn wanted(plugin_dir: &Path, data: &Path) -> Vec<String> {
     if *seen != key {
         *seen = key;
         match &names {
-            Ok(n) => note(plugin_dir, &format!("request read: {} stops", n.len())),
+            Ok(n) => note(plugin_dir, &format!("request read: {} sentences", n.len())),
             Err(e) => note(plugin_dir, &format!("request not understood: {e}")),
         }
     }
@@ -259,7 +258,7 @@ fn serve(plugin_dir: &Path) {
     let path = data.join("announce.json");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(list.as_str()) && data.is_dir() {
         match put(&path, list.as_bytes()) {
-            Ok(()) => note(plugin_dir, &format!("list written: on = {ready}, {} of {} stops have a clip", files.len(), names.len())),
+            Ok(()) => note(plugin_dir, &format!("list written: on = {ready}, {} of {} sentences have a clip", files.len(), names.len())),
             Err(e) => note(plugin_dir, &format!("list not written: {e}")),
         }
     }
@@ -275,13 +274,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(dir.join("data/announce_want.json"), r#"{"names":["Wallstrasse","Egerstra\u00dfe"]}"#).unwrap();
         assert_eq!(wanted(&dir, &dir.join("data")), ["Wallstrasse", "Egerstraße"]);
-        assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 2 stops"));
+        assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 2 sentences"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_stop_has_one_clip_and_one_line() {
-        assert_eq!(sentence("Main\n Station "), "Next stop: Main Station.");
+        assert_eq!(sentence("Next stop:\n Main Station. "), "Next stop: Main Station.");
         assert_eq!(clip("Main Station"), clip(" Main  Station"));
         assert_ne!(clip("Main Station"), clip("Depot"));
     }
