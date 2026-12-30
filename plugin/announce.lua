@@ -24,7 +24,7 @@ end
 -- trip's now, trip by trip. Never `duty.trip_stops`: openOMSI builds every trip of the duty for
 -- each call of it, and a loop over them ran past the 50 ms a call may take, which switches the
 -- whole plugin off.
-local want, seen = {}, {}
+local want, seen, parts = {}, {}, {}
 local trip = nil -- { key, names = by stop number, first, last, introduced }
 
 local function say_next(name, last)
@@ -54,19 +54,20 @@ local function learn(d, key)
   t.line = trim(d.line)
   trip = t
   local new = false
-  local function add(text)
+  local function add(text, kind, stop)
     if not seen[text] then
+      parts[text] = { kind = kind, stop = stop, line = t.line }
       seen[text], new = true, true
       want[#want + 1] = text
     end
   end
-  add(say_line(t.line, t.names[t.last]))
+  add(say_line(t.line, t.names[t.last]), "line", t.names[t.last])
   for number = t.first, t.last do
     local n = t.names[number]
     if n then
       if number ~= t.first then
-        add(say_next(n, number == t.last))
-        add(say_here(n, number == t.last))
+        add(say_next(n, number == t.last), number == t.last and "next_last" or "next", n)
+        add(say_here(n, number == t.last), number == t.last and "here_last" or "here", n)
       end
     end
   end
@@ -90,7 +91,7 @@ function M.look()
     if new == nil then return log("the trip has no stop names") end
     if new then sent = false end
     if not sent then
-      local ok, why = omsi.files.write("announce_want.json", json.encode({ names = want }))
+      local ok, why = omsi.files.write("announce_want.json", json.encode({ names = want, parts = parts }))
       if ok ~= true then return log("sentences not written: " .. tostring(why)) end
       log("asked for " .. #want .. " sentences (line " .. tostring(d.line) .. ", tour " .. tostring(d.tour) .. ", trip " .. tostring(d.trip) .. ")")
     end
@@ -167,7 +168,7 @@ function M.tick(dt)
   local file = clip(item.text)
   if not file then return log("no clip for \"" .. item.text .. "\"") end
   if omsi.audio and omsi.audio.play then
-    local id, why = omsi.audio.play(file, { on_bus = true, volume = 1 })
+    local id, why = omsi.audio.play(file, { on_bus = true, volume = tonumber(list.volume) or 1 })
     log(id and ("playing \"" .. item.text .. "\"") or ("not played: " .. tostring(why)))
   end
 end

@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
+use crate::announce_words::{spoken, with_chime, Settings};
 use crate::online::tr;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -28,9 +29,11 @@ struct State {
     error: String,
     /// The plugin's folder of the latest drive.
     plugin: Option<PathBuf>,
+    /// The latest drive's map.
+    map: String,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { busy: false, error: String::new(), plugin: None });
+static STATE: Mutex<State> = Mutex::new(State { busy: false, error: String::new(), plugin: None, map: String::new() });
 static WORKER: Once = Once::new();
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -72,6 +75,32 @@ fn note(plugin_dir: &Path, text: &str) {
 pub fn call(cmd: &str, args: &Value) -> Answer {
     match cmd {
         "addon_announce_state" => {}
+        "addon_announce_options" => return Ok(options(args.get("map").and_then(Value::as_str).unwrap_or(""))),
+        "addon_announce_save" => {
+            let new: Settings = serde_json::from_value(args.get("settings").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+            let new = Settings { volume: new.volume.clamp(0.1, 1.0), ..new };
+            std::fs::create_dir_all(home()).map_err(|e| e.to_string())?;
+            put(&home().join("settings.json"), &serde_json::to_vec_pretty(&new).map_err(|e| e.to_string())?)?;
+            return Ok(options(args.get("map").and_then(Value::as_str).unwrap_or("")));
+        }
+        "addon_announce_fix" => {
+            let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let (map, stop, fix) = (text("map"), text("stop"), text("fix"));
+            let _files = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut m = map_stops(&map);
+            if fix.trim().is_empty() {
+                m.fixes.remove(&stop);
+            } else {
+                m.fixes.insert(stop, fix.trim().to_string());
+            }
+            keep_map(&m)?;
+            return Ok(options(&map));
+        }
+        "addon_announce_preview" => {
+            let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            preview(&text("stop"), &text("fix"))?;
+            return Ok(json!({ "ok": true }));
+        }
         "addon_announce_set" => {
             let off = home().join("off");
             if args.get("on").and_then(Value::as_bool).unwrap_or(true) {
@@ -97,6 +126,71 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
     }
     let s = state();
     Ok(json!({ "supported": cfg!(windows), "installed": installed(), "on": on(), "busy": s.busy, "error": s.error, "log": s.plugin.as_ref().map(|p| p.join("data").join(LOG)) }))
+}
+
+/// A map's stops heard in duties, and how the player wants some of them said.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
+struct MapStops {
+    map: String,
+    stops: std::collections::BTreeSet<String>,
+    fixes: BTreeMap<String, String>,
+}
+
+/// One writer at a time for the maps' files (the page and the worker).
+static FILES: Mutex<()> = Mutex::new(());
+
+fn map_file(map: &str) -> PathBuf {
+    let sum = Sha256::digest(map.replace('\\', "/").to_lowercase().as_bytes());
+    home().join("maps").join(format!("{}.json", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+fn map_stops(map: &str) -> MapStops {
+    let mut m: MapStops = std::fs::read(map_file(map)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    m.map = map.to_string();
+    m
+}
+
+fn keep_map(m: &MapStops) -> Result<(), String> {
+    let path = map_file(&m.map);
+    std::fs::create_dir_all(home().join("maps")).map_err(|e| e.to_string())?;
+    put(&path, &serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?)
+}
+
+fn settings() -> Settings {
+    std::fs::read(home().join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// The page's picture: the settings, the maps heard so far and the chosen one's stops.
+fn options(map: &str) -> Value {
+    let mut maps: Vec<String> =
+        std::fs::read_dir(home().join("maps")).into_iter().flatten().flatten().filter_map(|e| serde_json::from_slice::<MapStops>(&std::fs::read(e.path()).ok()?).ok()).map(|m| m.map).collect();
+    maps.sort();
+    let map = maps.iter().find(|m| *m == map).or_else(|| maps.iter().find(|m| **m == state().map)).or_else(|| maps.first()).cloned().unwrap_or_default();
+    let m = map_stops(&map);
+    let stops: Vec<Value> = m.stops.iter().map(|n| json!({ "name": n, "auto": spoken(n, &BTreeMap::new()), "fix": m.fixes.get(n).cloned().unwrap_or_default() })).collect();
+    json!({ "settings": settings(), "defaults": Settings::default(), "maps": maps, "map": map, "stops": stops })
+}
+
+/// One sentence made and played on this computer.
+fn preview(stop: &str, fix: &str) -> Result<(), String> {
+    if !installed() {
+        return Err(tr("Download the voice first."));
+    }
+    let s = settings();
+    let fixes = BTreeMap::from([(stop.to_string(), fix.to_string())]);
+    let text = s.sentence("next", stop, "1", &fixes).unwrap_or_default();
+    let wav = home().join("preview.wav");
+    speak(&text, &wav, s.chime)?;
+    let mut cmd = Command::new("powershell");
+    // (the path by the environment: no quoting to get wrong)
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", "(New-Object Media.SoundPlayer $env:HUB_WAV).PlaySync()"]).env("HUB_WAV", &wav);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn download(url: &str) -> Result<Vec<u8>, String> {
@@ -131,21 +225,21 @@ fn install() -> Result<(), String> {
     Ok(())
 }
 
-/// The clip's file of a stop, the same for the same words in the same voice.
-fn clip(name: &str) -> String {
-    let sum = Sha256::digest(format!("{VOICE}|{}", sentence(name)).as_bytes());
-    format!("{}.wav", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
-}
-
-/// A sentence the plugin asks for, as it is spoken. (One line: Piper speaks a line at a time.)
+/// A sentence on one line (Piper speaks a line at a time).
 fn sentence(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The clip's file, the same for the same words, voice and chime.
+fn clip(text: &str, chime: bool) -> String {
+    let sum = Sha256::digest(format!("{VOICE}|{chime}|{text}").as_bytes());
+    format!("{}.wav", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// How long Piper may take for one clip before it is stopped (a slow PC, a first start).
 const PIPER_TIME: Duration = Duration::from_secs(90);
 
-fn speak(text: &str, to: &Path) -> Result<(), String> {
+fn speak(text: &str, to: &Path, chime: bool) -> Result<(), String> {
     let part = to.with_extension("part");
     let _ = std::fs::remove_file(&part);
     // (into a file, not a pipe: it can be read however Piper ends)
@@ -175,6 +269,10 @@ fn speak(text: &str, to: &Path) -> Result<(), String> {
         }
     };
     if status.is_some_and(|s| s.success()) && part.is_file() {
+        if chime {
+            let wav = std::fs::read(&part).map_err(|e| e.to_string())?;
+            std::fs::write(&part, with_chime(&wav)).map_err(|e| e.to_string())?;
+        }
         return std::fs::rename(&part, to).map_err(|e| e.to_string());
     }
     let said = String::from_utf8_lossy(&std::fs::read(said).unwrap_or_default()).into_owned();
@@ -185,11 +283,15 @@ fn speak(text: &str, to: &Path) -> Result<(), String> {
 }
 
 /// A drive starts with the plugin in `plugin_dir`: its stop names are answered from now on.
-pub fn drive(plugin_dir: &Path) {
+pub fn drive(plugin_dir: &Path, map: &str) {
     // (an earlier duty's names are not this drive's)
     let _ = std::fs::remove_file(plugin_dir.join("data").join("announce_want.json"));
     let _ = std::fs::remove_file(plugin_dir.join("data").join("announce.json"));
-    state().plugin = Some(plugin_dir.to_path_buf());
+    {
+        let mut s = state();
+        s.plugin = Some(plugin_dir.to_path_buf());
+        s.map = map.to_string();
+    }
     // (a log per drive, the one before it kept)
     let data = plugin_dir.join("data");
     let _ = std::fs::create_dir_all(&data);
@@ -207,24 +309,47 @@ pub fn drive(plugin_dir: &Path) {
     });
 }
 
-/// The stops the plugin asks for, a new request written into the log (and one that cannot be read).
-fn wanted(plugin_dir: &Path, data: &Path) -> Vec<String> {
+/// A sentence the plugin asks for: its key in the list, and what it is made of.
+#[derive(Debug, PartialEq)]
+struct Wanted {
+    id: String,
+    kind: String,
+    stop: String,
+    line: String,
+}
+
+/// The sentences the plugin asks for, a new request written into the log (and one that cannot be
+/// read).
+fn wanted(plugin_dir: &Path, data: &Path) -> Vec<Wanted> {
     static SEEN: Mutex<String> = Mutex::new(String::new());
     let Ok(bytes) = std::fs::read(data.join("announce_want.json")) else { return Vec::new() };
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    let names: Result<Vec<String>, String> = serde_json::from_str::<Value>(&text)
-        .map_err(|e| e.to_string())
-        .and_then(|v| Ok(v.get("names").and_then(Value::as_array).ok_or("no list of names")?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()));
+    let asked: Result<Vec<Wanted>, String> = serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()).and_then(|v| {
+        let ids = v.get("names").and_then(Value::as_array).ok_or("no list of sentences")?;
+        let part = |id: &str, k: &str| v.get("parts").and_then(|p| p.get(id)).and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
+        Ok(ids.iter().filter_map(Value::as_str).map(|id| Wanted { id: id.to_string(), kind: part(id, "kind"), stop: part(id, "stop"), line: part(id, "line") }).collect())
+    });
     let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let key = format!("{}|{text}", plugin_dir.display());
     if *seen != key {
         *seen = key;
-        match &names {
+        match &asked {
             Ok(n) => note(plugin_dir, &format!("request read: {} sentences", n.len())),
             Err(e) => note(plugin_dir, &format!("request not understood: {e}")),
         }
+        // (the stops heard are the page's list for the map)
+        let map = state().map.clone();
+        if let Ok(n) = &asked {
+            let _files = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = map_stops(&map);
+            let mut m = before.clone();
+            m.stops.extend(n.iter().filter(|w| !w.stop.is_empty()).map(|w| w.stop.clone()));
+            if !map.is_empty() && m != before {
+                let _ = keep_map(&m);
+            }
+        }
     }
-    names.unwrap_or_default()
+    asked.unwrap_or_default()
 }
 
 /// One look at what the plugin wants: the missing clips made one by one (a few at a time, so the
@@ -234,27 +359,31 @@ fn serve(plugin_dir: &Path) {
     let names = wanted(plugin_dir, &data);
     let folder = data.join("announce");
     let ready = installed() && on();
+    let settings = settings();
+    let fixes = map_stops(&state().map.clone()).fixes;
     let mut files = BTreeMap::new();
     let mut made = 0;
-    for name in names.iter().filter(|_| ready) {
-        let file = clip(name);
+    for w in names.iter().filter(|_| ready) {
+        // (a plugin of before the kinds: the sentence is its own key)
+        let text = settings.sentence(&w.kind, &w.stop, &w.line, &fixes).unwrap_or_else(|| sentence(&w.id));
+        let file = clip(&text, settings.chime);
         let path = folder.join(&file);
         if !path.is_file() {
             if made == 3 || std::fs::create_dir_all(&folder).is_err() {
                 continue;
             }
             made += 1;
-            note(plugin_dir, &format!("making the clip for \"{name}\""));
-            if let Err(e) = speak(&sentence(name), &path) {
-                note(plugin_dir, &format!("clip for \"{name}\" failed: {e}"));
+            note(plugin_dir, &format!("making the clip for \"{text}\""));
+            if let Err(e) = speak(&text, &path, settings.chime) {
+                note(plugin_dir, &format!("clip for \"{text}\" failed: {e}"));
                 state().error = e;
                 continue;
             }
-            note(plugin_dir, &format!("clip made for \"{name}\": {file}"));
+            note(plugin_dir, &format!("clip made for \"{text}\": {file}"));
         }
-        files.insert(name.clone(), format!("data/announce/{file}"));
+        files.insert(w.id.clone(), format!("data/announce/{file}"));
     }
-    let list = json!({ "on": ready, "files": files }).to_string();
+    let list = json!({ "on": ready, "volume": settings.volume, "files": files }).to_string();
     let path = data.join("announce.json");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(list.as_str()) && data.is_dir() {
         match put(&path, list.as_bytes()) {
@@ -272,16 +401,16 @@ mod tests {
     fn a_request_is_read_and_logged() {
         let dir = std::env::temp_dir().join(format!("hub-announce-want-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
-        std::fs::write(dir.join("data/announce_want.json"), r#"{"names":["Wallstrasse","Egerstra\u00dfe"]}"#).unwrap();
-        assert_eq!(wanted(&dir, &dir.join("data")), ["Wallstrasse", "Egerstraße"]);
-        assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 2 sentences"));
+        std::fs::write(dir.join("data/announce_want.json"), r#"{"names":["This is B."],"parts":{"This is B.":{"kind":"here","stop":"B","line":"7"}}}"#).unwrap();
+        assert_eq!(wanted(&dir, &dir.join("data")), [Wanted { id: "This is B.".into(), kind: "here".into(), stop: "B".into(), line: "7".into() }]);
+        assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 1 sentences"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_stop_has_one_clip_and_one_line() {
+    fn a_sentence_has_one_clip() {
         assert_eq!(sentence("Next stop:\n Main Station. "), "Next stop: Main Station.");
-        assert_eq!(clip("Main Station"), clip(" Main  Station"));
-        assert_ne!(clip("Main Station"), clip("Depot"));
+        assert_ne!(clip("Depot", true), clip("Depot", false));
+        assert_ne!(clip("Depot", true), clip("Main Station", true));
     }
 }

@@ -29,6 +29,8 @@ pub mod addon;
 #[cfg(feature = "native")]
 pub mod announce;
 #[cfg(feature = "native")]
+pub mod announce_words;
+#[cfg(feature = "native")]
 pub mod board;
 #[cfg(feature = "native")]
 pub mod cloud;

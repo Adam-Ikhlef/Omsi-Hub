@@ -347,7 +347,7 @@ pub fn give(plugin_dir: &Path, d: &Duty, data: &Path) -> Result<Assignment, Stri
     #[cfg(feature = "native")]
     crate::companion::assigned(&a);
     #[cfg(feature = "native")]
-    crate::announce::drive(plugin_dir);
+    crate::announce::drive(plugin_dir, &a.map);
     let mut k = load(data);
     k.assigned = Some(Assigned {
         issued: a.issued,
