@@ -10,7 +10,6 @@ import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { call, openPath, pickFolder } from '../api.js';
 import { S, set } from '../store.js';
 import { Icon, Button, Switch, tr } from './bits.js';
-import { Announcements } from './announce.js';
 
 const LEVELS = {
   supported: ['check_circle', 'Supported', 'ok'],
@@ -111,7 +110,6 @@ export function AddonPanel() {
         : tr('Last drive: a drive of your own (%{driver})', { driver: s.assigned.driver })}</p>`}
       ${plugin && plugin.state !== 'missing' && html`<div class="row" style="margin-top:8px"><${Button} kind="ghost" icon="delete" label="Take the plugin out of openOMSI" disabled=${busy} onClick=${() => run('addon_remove')} /></div>`}
     </div>`}
-    <${Announcements} />
   </div>`;
 }
 

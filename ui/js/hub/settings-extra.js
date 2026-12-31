@@ -1,6 +1,5 @@
 // The Settings page's tabs and rows (`pages/settings.js` draws them): the look - light or dark,
-// the accent, the launcher's size, the animations, the company's layout -, the language and the
-// phone and tablet companion (`companion.js`);
+// the accent, the launcher's size, the animations, the company's layout -, the language;
 // openOMSI and OMSI 2 (the folders, the version, the plugin: `addon.js`); the mods installed into
 // openOMSI (`mods.js`); openOMSI's own settings
 // (`gamesettings.js`, its `settings.cfg`); the game controllers - the wheel, the pedals, the
@@ -18,10 +17,10 @@ import { STOP_SIGNS } from './stopsigns.js';
 import { UpdateRow } from '../update.js';
 import { showPrivacy } from '../privacy.js';
 import { AddonPanel } from './addon.js';
+import { Announcements } from './announce.js';
 import { ModsPanel } from './mods.js';
 import { GameSettingsPanel } from './gamesettings.js';
 import { ControllersPanel } from './controllers.js';
-import { CompanionPanel } from './companion.js';
 
 const pct = (v) => `${Math.round(v * 100)} %`;
 
@@ -56,14 +55,10 @@ export const SETTINGS_TABS = [
         title: 'Language',
         rows: [{ type: 'language', key: 'language', label: 'Language' }],
       },
-      // (the Omsi-Hub Companion app on a phone or tablet: `companion.js`)
-      {
-        title: 'Phone & tablet',
-        rows: [{ type: 'custom', id: 'hub-companion', view: () => html`<${CompanionPanel} />` }],
-      },
     ],
   },
   { id: 'addon', label: 'openOMSI and OMSI 2', cols: [{ title: 'Your openOMSI and OMSI 2', rows: [{ type: 'custom', id: 'hub-addon', view: () => html`<${AddonPanel} />` }] }] },
+  { id: 'announcements', label: 'Announcements', cols: [{ title: 'Bus announcements', rows: [{ type: 'custom', id: 'hub-announcements', view: () => html`<${Announcements} />` }] }] },
   // (mods installed into openOMSI with its own installer, and switched off, on or deleted)
   { id: 'mods', label: 'Mods', cols: [{ title: 'Mods in openOMSI', rows: [{ type: 'custom', id: 'hub-mods', view: () => html`<${ModsPanel} />` }] }] },
   { id: 'game', label: "openOMSI's settings", cols: [{ title: "openOMSI's settings", rows: [{ type: 'custom', id: 'hub-game-settings', view: () => html`<${GameSettingsPanel} />` }] }] },

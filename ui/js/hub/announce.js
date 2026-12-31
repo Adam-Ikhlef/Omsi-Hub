@@ -1,64 +1,145 @@
-// Stop announcements (`announce.rs`): Piper and its voice downloaded once, switched on or off,
-// and their options - volume, chime, wording and how each stop's name is said.
+// The announcements' settings page (`announce.rs`): Piper and its voice, the rules (when, only if,
+// play), and how each stop's name is said.
 
 import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { call } from '../api.js';
 import { Input, Select } from '../ui.js';
 import { Button, Switch, tr } from './bits.js';
 
-const WORDING = [
-  ['line', 'Start of a trip'],
-  ['next', 'Leaving a stop'],
-  ['next_last', 'Leaving for the last stop'],
-  ['here', 'Reaching a stop'],
-  ['here_last', 'Reaching the last stop'],
+const WHEN = [
+  ['trip_start', 'The trip starts'],
+  ['depart', 'The bus leaves a stop'],
+  ['before', 'A distance before a stop'],
+  ['arrive', 'The bus reaches a stop'],
 ];
+const WHERE = [
+  ['any', 'Any stop'],
+  ['first', 'First stop only'],
+  ['last', 'Last stop only'],
+  ['not_last', 'Every stop but the last'],
+];
+const PLAY = [
+  ['chime', 'Chime'],
+  ['say', 'Sentence'],
+  ['pause', 'Pause'],
+];
+const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0';
+const grow = 'flex:1;min-width:200px';
+
+/** One rule's "when", "only if" and "play". */
+function Rule({ rule, builtIn, change, remove, fail }) {
+  const set = (more) => change({ ...rule, ...more });
+  const part = (i, more) => set({ parts: rule.parts.map((p, k) => (k === i ? { ...p, ...more } : p)) });
+  const move = (i, by) => {
+    const parts = [...rule.parts];
+    if (i + by < 0 || i + by >= parts.length) return;
+    [parts[i], parts[i + by]] = [parts[i + by], parts[i]];
+    set({ parts });
+  };
+  const add = (kind) => set({ parts: [...rule.parts, { kind, text: '', seconds: kind === 'pause' ? 1 : 0, language: 'en' }] });
+  return html`<div style="margin:4px 0 12px 16px">
+    <div style=${row}><span style="width:90px">Name</span><${Input} raw value=${rule.name} style=${grow} onInput=${(name) => set({ name })} /></div>
+    <div style=${row}>
+      <span style="width:90px">When</span>
+      <${Select} raw value=${rule.trigger} options=${WHEN} onChange=${(trigger) => set({ trigger })} />
+      ${rule.trigger === 'before' && html`<${Input} raw value=${String(rule.distance)} style="width:90px" onInput=${(v) => set({ distance: Math.min(5000, Number(v.replace(/\D/g, '')) || 0) })} /><span>metres</span>`}
+    </div>
+    <div style=${row}>
+      <span style="width:90px">Only if</span>
+      <${Select} raw value=${rule.at} options=${WHERE} onChange=${(at) => set({ at })} />
+      <${Input} raw value=${rule.line} placeholder="any line" style="width:110px" onInput=${(line) => set({ line })} />
+      <${Input} raw value=${rule.stop} placeholder="any stop name" style="width:180px" onInput=${(stop) => set({ stop })} />
+    </div>
+    <${Switch} checked=${rule.diversion} label="Only when the line has a diversion (company mode)" onChange=${(diversion) => set({ diversion })} />
+    <p style="margin:8px 0 2px">Play, in this order</p>
+    ${rule.parts.map(
+      (p, i) => html`<div style=${row}>
+        <${Select} raw value=${p.kind} options=${PLAY} onChange=${(kind) => part(i, { kind })} />
+        ${p.kind === 'say' && html`<${Input} raw value=${p.text} placeholder="Type the sentence" style=${grow} onInput=${(text) => part(i, { text })} />`}
+        ${p.kind === 'pause' && html`<${Input} raw value=${String(p.seconds)} style="width:70px" onInput=${(v) => part(i, { seconds: Math.min(10, Number(v.replace(/[^0-9.]/g, '')) || 0) })} /><span>seconds</span>`}
+        <${Button} icon="expand_less" label="Up" onClick=${() => move(i, -1)} />
+        <${Button} icon="expand_more" label="Down" onClick=${() => move(i, 1)} />
+        <${Button} icon="delete" label="Remove" onClick=${() => set({ parts: rule.parts.filter((_, k) => k !== i) })} />
+      </div>`,
+    )}
+    <div style=${row}>
+      ${PLAY.map(([kind, label]) => html`<${Button} icon="add" label=${label} onClick=${() => add(kind)} />`)}
+      <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule }).catch(fail)} />
+      ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
+    </div>
+  </div>`;
+}
+
+const BUILT_IN = ['line', 'next', 'next_last', 'here', 'here_last'];
 
 function Options() {
   const [o, setO] = useState(null);
-  const [draft, setDraft] = useState(null);
+  const [rules, setRules] = useState([]);
   const [fixes, setFixes] = useState({});
+  const [open, setOpen] = useState(null);
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState('');
-  const take = (v) => {
+  const fail = (e) => setError(e.message || String(e));
+  // (`keepRules`: the rules being edited are not replaced by what is saved)
+  const take = (v, keepRules) => {
     setO(v);
-    setDraft(v.settings);
+    if (!keepRules) {
+      setRules(v.rules);
+      setChanged(false);
+    }
     setFixes(Object.fromEntries(v.stops.map((s) => [s.name, s.fix])));
     setError('');
   };
-  const run = (cmd, args) => call(cmd, args).then(take).catch((e) => setError(e.message || String(e)));
+  const run = (cmd, args, keepRules) => call(cmd, args).then((v) => take(v, keepRules)).catch(fail);
   useEffect(() => {
     run('addon_announce_options', {});
   }, []);
-  if (!draft) return html`<p class="small bad">${error}</p>`;
-  const save = (more) => run('addon_announce_save', { settings: { ...draft, ...more }, map: o.map });
-  const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0';
-  return html`<div style="margin-top:8px">
+  if (!o) return html`<p class="small bad">${error}</p>`;
+  const edit = (next) => {
+    setRules(next);
+    setChanged(true);
+  };
+  const addRule = () => {
+    const id = `r${Date.now()}`;
+    edit([...rules, { id, name: 'My announcement', on: true, trigger: 'depart', distance: 150, line: '', stop: '', at: 'any', diversion: false, parts: [{ kind: 'say', text: '', seconds: 0, language: 'en' }] }]);
+    setOpen(id);
+  };
+  return html`<div style="margin-top:12px">
     <div style=${row}>
-      <span>${tr('Volume')}</span>
-      <${Select} raw value=${draft.volume} options=${[0.25, 0.5, 0.75, 1].map((v) => [v, `${v * 100} %`])} onChange=${(volume) => save({ volume })} />
+      <span>Volume</span>
+      <${Select} raw value=${o.settings.volume} options=${[0.25, 0.5, 0.75, 1].map((v) => [v, `${v * 100} %`])} onChange=${(volume) => run('addon_announce_save', { settings: { ...o.settings, volume }, map: o.map }, true)} />
     </div>
-    <${Switch} checked=${draft.chime} label="Chime before each announcement" onChange=${(chime) => save({ chime })} />
-    <p style="margin:10px 0 2px"><b>${tr('Wording')}</b></p>
-    <p class="muted small" style="margin:0">${tr('{stop}, {line} and {to} are filled in. Leave a box empty for the built-in sentence.')}</p>
-    ${WORDING.map(
-      ([key, label]) => html`<div style=${row}>
-        <span style="width:190px">${tr(label)}</span>
-        <${Input} raw value=${draft[key]} placeholder=${o.defaults[key]} style="flex:1;min-width:220px" onInput=${(v) => setDraft({ ...draft, [key]: v })} />
+    <p style="margin:12px 0 2px"><b>Announcements</b></p>
+    <p class="muted small" style="margin:0 0 6px">Words in braces are filled in: {stop}, {next}, {line}, {to}, {timeleftterminus}, {diversion} (the closed stops). A rule that asks for {diversion} stays silent when there is none.</p>
+    ${rules.map(
+      (rule) => html`<div key=${rule.id}>
+        <div style=${row}>
+          <div style=${grow}><${Switch} checked=${rule.on} label=${rule.name || 'Unnamed'} onChange=${(on) => edit(rules.map((r) => (r.id === rule.id ? { ...r, on } : r)))} /></div>
+          <${Button} icon=${open === rule.id ? 'expand_less' : 'expand_more'} label="Edit" onClick=${() => setOpen(open === rule.id ? null : rule.id)} />
+        </div>
+        ${open === rule.id &&
+        html`<${Rule} rule=${rule} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
+          change=${(next) => edit(rules.map((r) => (r.id === rule.id ? next : r)))}
+          remove=${() => edit(rules.filter((r) => r.id !== rule.id))} />`}
       </div>`,
     )}
-    <${Button} icon="check" label="Save wording" onClick=${() => save({})} />
-    <p style="margin:12px 0 2px"><b>${tr('Pronunciation')}</b></p>
+    <div style=${row}>
+      <${Button} icon="add" label="Add announcement" onClick=${addRule} />
+      <${Button} icon="check" label=${changed ? 'Save announcements' : 'Saved'} disabled=${!changed} onClick=${() => run('addon_announce_rules', { rules, map: o.map })} />
+      <${Button} icon="refresh" label="Restore built-in ones" onClick=${() => run('addon_announce_restore', { map: o.map })} />
+    </div>
+    <p style="margin:12px 0 2px"><b>Pronunciation</b></p>
     ${o.maps.length === 0
-      ? html`<p class="muted small" style="margin:0">${tr('Drive a duty first: its stops are listed here.')}</p>`
-      : html`<${Select} raw value=${o.map} options=${o.maps.map((m) => [m, m.split(/[\\/]/).slice(-2, -1)[0] || m])} onChange=${(map) => run('addon_announce_options', { map })} />
-          <p class="muted small" style="margin:4px 0">${tr('Type a name as it should sound, then preview and save it.')}</p>
+      ? html`<p class="muted small" style="margin:0">Drive a duty first: its stops are listed here.</p>`
+      : html`<${Select} raw value=${o.map} options=${o.maps.map((m) => [m, m.split(/[\\/]/).slice(-2, -1)[0] || m])} onChange=${(map) => run('addon_announce_options', { map }, true)} />
+          <p class="muted small" style="margin:4px 0">Type a name as it should sound, then preview and save it.</p>
           <div style="max-height:320px;overflow-y:auto">
             ${o.stops.map(
               (s) => html`<div key=${s.name} style=${row}>
                 <span style="width:190px">${s.name}</span>
                 <${Input} raw value=${fixes[s.name]} placeholder=${s.auto} style="flex:1;min-width:180px" onInput=${(v) => setFixes({ ...fixes, [s.name]: v })} />
-                <${Button} icon="volume_up" label="Preview" onClick=${() => call('addon_announce_preview', { stop: s.name, fix: fixes[s.name] }).catch((e) => setError(e.message || String(e)))} />
-                <${Button} icon="check" label="Save" disabled=${fixes[s.name] === s.fix} onClick=${() => run('addon_announce_fix', { map: o.map, stop: s.name, fix: fixes[s.name] })} />
+                <${Button} icon="volume_up" label="Preview" onClick=${() => call('addon_announce_preview', { stop: s.name, fix: fixes[s.name] }).catch(fail)} />
+                <${Button} icon="check" label="Save" disabled=${fixes[s.name] === s.fix} onClick=${() => run('addon_announce_fix', { map: o.map, stop: s.name, fix: fixes[s.name] }, true)} />
               </div>`,
             )}
           </div>`}
@@ -69,24 +150,20 @@ function Options() {
 /** Stop announcements: Piper and its voice downloaded once, then switched on or off. */
 export function Announcements() {
   const [s, setS] = useState(null);
-  const [open, setOpen] = useState(false);
   const look = () => call('addon_announce_state').then(setS).catch(() => {});
   useEffect(() => {
     look();
     const t = setInterval(look, 2000);
     return () => clearInterval(t);
   }, []);
-  if (!s?.supported) return null;
+  if (!s?.supported) return html`<p class="muted small">Announcements need Windows.</p>`;
   return html`<div style="margin-top:12px">
     <b>${tr('Stop announcements')}</b>
-    <p class="muted small" style="margin:4px 0">${tr('Says the next stop on your bus, in an English voice made on this computer by Piper. Switch it off for buses that announce by themselves.')}</p>
+    <p class="muted small" style="margin:4px 0">${tr('Announcements on your bus, in an English voice made on this computer by Piper. Switch them off for buses that announce by themselves.')}</p>
     ${s.installed
-      ? html`<${Switch} checked=${s.on} label="Announce the next stop" onChange=${(on) => call('addon_announce_set', { on }).then(setS)} />`
+      ? html`<${Switch} checked=${s.on} label="Play announcements" onChange=${(on) => call('addon_announce_set', { on }).then(setS)} />`
       : html`<${Button} icon="download" label=${s.busy ? 'Downloading…' : 'Download the voice (about 90 MB)'} disabled=${s.busy} onClick=${() => call('addon_announce_install').then(setS)} />`}
-    ${s.installed && html`<div style="margin-top:6px">
-      <${Button} icon=${open ? 'expand_less' : 'expand_more'} label="Announcement options" onClick=${() => setOpen(!open)} />
-      ${open && html`<${Options} />`}
-    </div>`}
+    <${Options} />
     ${s.error && html`<p class="small bad" style="margin:4px 0 0">${s.error}</p>`}
     ${s.log && html`<p class="muted small" style="margin:4px 0 0;user-select:text;word-break:break-all">Log: ${s.log}</p>`}
   </div>`;
