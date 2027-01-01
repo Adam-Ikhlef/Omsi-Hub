@@ -30,8 +30,33 @@ const PLAY = [
 const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0';
 const grow = 'flex:1;min-width:200px';
 
+/** A map's main language, and the others announced after it. */
+function Languages({ o, run }) {
+  const save = (main, others) => run('addon_announce_map', { map: o.map, main, others }, true);
+  return html`<div>
+    <div style=${row}>
+      <span>Map</span>
+      <${Select} raw value=${o.map} options=${o.maps.map((m) => [m, m.split(/[\\/]/).slice(-2, -1)[0] || m])} onChange=${(map) => run('addon_announce_options', { map }, true)} />
+      <span>Main language</span>
+      <${Select} raw value=${o.main} options=${o.voices.map((v) => [v.lang, v.label])} onChange=${(main) => save(main, o.others.filter((x) => x.lang !== main))} />
+    </div>
+    ${o.voices
+      .filter((v) => v.lang !== o.main)
+      .map((v) => {
+        const other = o.others.find((x) => x.lang === v.lang);
+        return html`<div style=${row}>
+          <div style="min-width:220px"><${Switch} checked=${!!other} label=${`Also announce in ${v.label}`}
+            onChange=${(on) => save(o.main, on ? [...o.others, { lang: v.lang, translated: v.lang === 'ar' }] : o.others.filter((x) => x.lang !== v.lang))} /></div>
+          ${other && html`<${Select} raw value=${other.translated} options=${[[false, 'Original stop names'], [true, 'My translations']]}
+            onChange=${(translated) => save(o.main, o.others.map((x) => (x.lang === v.lang ? { ...x, translated } : x)))} />`}
+        </div>`;
+      })}
+    <p class="muted small" style="margin:0">The others follow the main one in the order you switched them on.</p>
+  </div>`;
+}
+
 /** One rule's "when", "only if" and "play". */
-function Rule({ rule, sounds, builtIn, change, remove, fail }) {
+function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove, fail }) {
   const set = (more) => change({ ...rule, ...more });
   const part = (i, more) => set({ parts: rule.parts.map((p, k) => (k === i ? { ...p, ...more } : p)) });
   const move = (i, by) => {
@@ -40,7 +65,7 @@ function Rule({ rule, sounds, builtIn, change, remove, fail }) {
     [parts[i], parts[i + by]] = [parts[i + by], parts[i]];
     set({ parts });
   };
-  const add = (kind) => set({ parts: [...rule.parts, { kind, text: '', seconds: kind === 'pause' ? 1 : 0, language: 'en' }] });
+  const add = (kind) => set({ parts: [...rule.parts, { kind, text: '', seconds: kind === 'pause' ? 1 : 0, texts: {} }] });
   return html`<div style="margin:4px 0 12px 16px">
     <div style=${row}><span style="width:90px">Name</span><${Input} raw value=${rule.name} style=${grow} onInput=${(name) => set({ name })} /></div>
     <div style=${row}>
@@ -61,7 +86,16 @@ function Rule({ rule, sounds, builtIn, change, remove, fail }) {
     ${rule.parts.map(
       (p, i) => html`<div style=${row}>
         <${Select} raw value=${p.kind} options=${PLAY} onChange=${(kind) => part(i, { kind })} />
-        ${p.kind === 'say' && html`<${Input} raw value=${p.text} placeholder="Type the sentence" style=${grow} onInput=${(text) => part(i, { text })} />`}
+        ${p.kind === 'say' &&
+        html`<div style="flex:1;min-width:260px">
+          ${voices.map(
+            (v) => html`<div style=${row}>
+              <span style="width:60px" class="muted small">${v.label}</span>
+              <${Input} raw value=${v.lang === 'en' ? p.text : p.texts?.[v.lang] || ''} placeholder=${translations[rule.id]?.[v.lang] || 'Type the sentence'} style=${grow}
+                onInput=${(text) => part(i, v.lang === 'en' ? { text } : { texts: { ...p.texts, [v.lang]: text } })} />
+            </div>`,
+          )}
+        </div>`}
         ${p.kind === 'file' && html`<${Select} raw value=${p.text} placeholder="Choose a sound" options=${sounds.map((n) => [n, n])} onChange=${(text) => part(i, { text })} />`}
         ${p.kind === 'pause' && html`<${Input} raw value=${String(p.seconds)} style="width:70px" onInput=${(v) => part(i, { seconds: Math.min(10, Number(v.replace(/[^0-9.]/g, '')) || 0) })} /><span>seconds</span>`}
         <${Button} icon="expand_less" label="Up" onClick=${() => move(i, -1)} />
@@ -71,7 +105,7 @@ function Rule({ rule, sounds, builtIn, change, remove, fail }) {
     )}
     <div style=${row}>
       ${PLAY.map(([kind, label]) => html`<${Button} icon="add" label=${label} onClick=${() => add(kind)} />`)}
-      <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule }).catch(fail)} />
+      <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule, map }).catch(fail)} />
       ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
     </div>
   </div>`;
@@ -79,10 +113,11 @@ function Rule({ rule, sounds, builtIn, change, remove, fail }) {
 
 const BUILT_IN = ['line', 'next', 'next_last', 'here', 'here_last'];
 
-function Options() {
+function Options({ busy }) {
   const [o, setO] = useState(null);
   const [rules, setRules] = useState([]);
-  const [fixes, setFixes] = useState({});
+  const [typed, setTyped] = useState({});
+  const [lang, setLang] = useState('en');
   const [open, setOpen] = useState(null);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState('');
@@ -94,21 +129,26 @@ function Options() {
       setRules(v.rules);
       setChanged(false);
     }
-    setFixes(Object.fromEntries(v.stops.map((s) => [s.name, s.fix])));
+    setTyped({});
     setError('');
   };
   const run = (cmd, args, keepRules) => call(cmd, args).then((v) => take(v, keepRules)).catch(fail);
+  // (again when a download ends, without losing rules being edited)
   useEffect(() => {
-    run('addon_announce_options', {});
-  }, []);
+    if (!busy) run('addon_announce_options', { map: o?.map || '' }, !!o);
+  }, [busy]);
   if (!o) return html`<p class="small bad">${error}</p>`;
   const edit = (next) => {
     setRules(next);
     setChanged(true);
   };
+  // (the languages with names of their own: the main one, and those set to translations)
+  const named = [o.main, ...o.others.filter((x) => x.translated).map((x) => x.lang)];
+  const shown = named.includes(lang) ? lang : o.main;
+  const labelOf = (l) => o.voices.find((v) => v.lang === l)?.label || l;
   const addRule = () => {
     const id = `r${Date.now()}`;
-    edit([...rules, { id, name: 'My announcement', on: true, trigger: 'depart', distance: 150, line: '', stop: '', at: 'any', diversion: false, map: '', key: '', parts: [{ kind: 'say', text: '', seconds: 0, language: 'en' }] }]);
+    edit([...rules, { id, name: 'My announcement', on: true, trigger: 'depart', distance: 150, line: '', stop: '', at: 'any', diversion: false, map: '', key: '', parts: [{ kind: 'say', text: '', seconds: 0, texts: {} }] }]);
     setOpen(id);
   };
   return html`<div style="margin-top:12px">
@@ -116,6 +156,15 @@ function Options() {
       <span>Volume</span>
       <${Select} raw value=${o.settings.volume} options=${[0.25, 0.5, 0.75, 1].map((v) => [v, `${v * 100} %`])} onChange=${(volume) => run('addon_announce_save', { settings: { ...o.settings, volume }, map: o.map }, true)} />
     </div>
+    <p style="margin:12px 0 2px"><b>Voices</b></p>
+    ${o.voices.map(
+      (v) => html`<div style=${row}>
+        <span style="width:90px">${v.label}</span>
+        ${v.installed
+          ? html`<span class="muted small">Downloaded</span>`
+          : html`<${Button} icon="download" label=${busy ? 'Downloading…' : 'Download (about 60 MB)'} disabled=${busy} onClick=${() => call('addon_announce_install', { voice: v.lang }).catch(fail)} />`}
+      </div>`,
+    )}
     <p style="margin:12px 0 2px"><b>Announcements</b></p>
     <p class="muted small" style="margin:0 0 6px">Words in braces are filled in: {stop}, {next}, {line}, {to}, {timeleftterminus}, {diversion} (the closed stops). A rule that asks for {diversion} stays silent when there is none.</p>
     ${rules.map(
@@ -125,7 +174,7 @@ function Options() {
           <${Button} icon=${open === rule.id ? 'expand_less' : 'expand_more'} label="Edit" onClick=${() => setOpen(open === rule.id ? null : rule.id)} />
         </div>
         ${open === rule.id &&
-        html`<${Rule} rule=${rule} sounds=${o.sounds} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
+        html`<${Rule} rule=${rule} sounds=${o.sounds} voices=${o.voices} translations=${o.translations} map=${o.map} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
           change=${(next) => edit(rules.map((r) => (r.id === rule.id ? next : r)))}
           remove=${() => edit(rules.filter((r) => r.id !== rule.id))} />`}
       </div>`,
@@ -141,20 +190,26 @@ function Options() {
       <${Button} icon="folder_open" label="Open folder" onClick=${() => call('addon_announce_folder').catch(fail)} />
       <${Button} icon="refresh" label="Refresh sounds" onClick=${() => run('addon_announce_options', { map: o.map }, true)} />
     </div>
-    <p style="margin:12px 0 2px"><b>Pronunciation</b></p>
+    <p style="margin:12px 0 2px"><b>Languages and stop names</b></p>
     ${o.maps.length === 0
-      ? html`<p class="muted small" style="margin:0">Drive a duty first: its stops are listed here.</p>`
-      : html`<${Select} raw value=${o.map} options=${o.maps.map((m) => [m, m.split(/[\\/]/).slice(-2, -1)[0] || m])} onChange=${(map) => run('addon_announce_options', { map }, true)} />
-          <p class="muted small" style="margin:4px 0">Type a name as it should sound, then preview and save it.</p>
+      ? html`<p class="muted small" style="margin:0">Drive a duty first: its map and stops are listed here.</p>`
+      : html`<${Languages} o=${o} run=${run} />
+          <div style=${row}>
+            <span>Stop names in</span>
+            <${Select} raw value=${shown} options=${named.map((l) => [l, labelOf(l)])} onChange=${(l) => { setLang(l); setTyped({}); }} />
+          </div>
+          <p class="muted small" style="margin:4px 0">${shown === o.main ? 'Type a name as it should sound, then preview and save it.' : 'Type the translation. A stop left empty keeps its original name, said by the main language’s voice.'}</p>
           <div style="max-height:320px;overflow-y:auto">
-            ${o.stops.map(
-              (s) => html`<div key=${s.name} style=${row}>
-                <span style="width:190px">${s.name}</span>
-                <${Input} raw value=${fixes[s.name]} placeholder=${s.auto} style="flex:1;min-width:180px" onInput=${(v) => setFixes({ ...fixes, [s.name]: v })} />
-                <${Button} icon="volume_up" label="Preview" onClick=${() => call('addon_announce_preview', { stop: s.name, fix: fixes[s.name] }).catch(fail)} />
-                <${Button} icon="check" label="Save" disabled=${fixes[s.name] === s.fix} onClick=${() => run('addon_announce_fix', { map: o.map, stop: s.name, fix: fixes[s.name] }, true)} />
-              </div>`,
-            )}
+            ${o.stops.map((stop) => {
+              const saved = o.names[shown]?.[stop.name] || '';
+              const value = typed[stop.name] ?? saved;
+              return html`<div key=${shown + stop.name} style=${row}>
+                <span style="width:190px">${stop.name}</span>
+                <${Input} raw value=${value} placeholder=${stop.auto} style="flex:1;min-width:180px" onInput=${(v) => setTyped({ ...typed, [stop.name]: v })} />
+                <${Button} icon="volume_up" label="Preview" onClick=${() => call('addon_announce_preview', { lang: shown, stop: stop.name, text: value }).catch(fail)} />
+                <${Button} icon="check" label="Save" disabled=${value === saved} onClick=${() => run('addon_announce_fix', { map: o.map, lang: shown, stop: stop.name, text: value }, true)} />
+              </div>`;
+            })}
           </div>`}
     ${error && html`<p class="small bad" style="margin:4px 0 0">${error}</p>`}
   </div>`;
@@ -176,7 +231,7 @@ export function Announcements() {
     ${s.installed
       ? html`<${Switch} checked=${s.on} label="Play announcements" onChange=${(on) => call('addon_announce_set', { on }).then(setS)} />`
       : html`<${Button} icon="download" label=${s.busy ? 'Downloading…' : 'Download the voice (about 90 MB)'} disabled=${s.busy} onClick=${() => call('addon_announce_install').then(setS)} />`}
-    <${Options} />
+    <${Options} busy=${s.busy} />
     ${s.error && html`<p class="small bad" style="margin:4px 0 0">${s.error}</p>`}
     ${s.log && html`<p class="muted small" style="margin:4px 0 0;user-select:text;word-break:break-all">Log: ${s.log}</p>`}
   </div>`;

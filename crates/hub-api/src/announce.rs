@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
-use crate::announce_words::{built_in, chime, decode_wav, read_wav, render, silence, spoken, write_wav, Part, Rule, Settings, Values};
+use crate::announce_words::{built_in, chime, clean, decode_wav, read_wav, render, silence, translation, trim_quiet, write_wav, Other, Part, Rule, Settings, Tongues, Values, LANGUAGES};
 use crate::online::tr;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -19,9 +19,21 @@ use crate::Answer;
 /// The last standalone Piper build for Windows (no Python), and its checksum.
 const PIPER_ZIP: &str = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
 const PIPER_SHA256: &str = "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea";
-/// The voice: Alba, British English (dataset licensed CC BY 4.0, University of Edinburgh).
-const VOICE: &str = "en_GB-alba-medium";
-const VOICE_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/alba/medium/";
+/// The voices, one a language (English: Alba, CC BY 4.0; German: Thorsten; French: Siwis, CC BY
+/// 4.0; Arabic: Kareem — their model cards say more).
+const VOICES: [(&str, &str, &str, &str); 4] = [
+    ("en", "English", "en_GB-alba-medium", "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/alba/medium/"),
+    ("de", "German", "de_DE-thorsten-medium", "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/"),
+    ("fr", "French", "fr_FR-siwis-medium", "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/"),
+    ("ar", "Arabic", "ar_JO-kareem-medium", "https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/"),
+];
+/// Every clip's sample rate.
+const RATE: u32 = 22_050;
+
+fn voice(lang: &str) -> (&'static str, &'static str) {
+    let v = VOICES.iter().find(|v| v.0 == lang).unwrap_or(&VOICES[0]);
+    (v.2, v.3)
+}
 
 #[derive(Default)]
 struct State {
@@ -48,12 +60,17 @@ fn piper() -> PathBuf {
     home().join("piper").join(if cfg!(windows) { "piper.exe" } else { "piper" })
 }
 
-fn model() -> PathBuf {
-    home().join(format!("{VOICE}.onnx"))
+fn model(lang: &str) -> PathBuf {
+    home().join(format!("{}.onnx", voice(lang).0))
 }
 
+fn has_voice(lang: &str) -> bool {
+    model(lang).is_file() && home().join(format!("{}.onnx.json", voice(lang).0)).is_file()
+}
+
+/// Piper and at least one voice.
 fn installed() -> bool {
-    piper().is_file() && model().is_file() && home().join(format!("{VOICE}.onnx.json")).is_file()
+    piper().is_file() && LANGUAGES.iter().any(|l| has_voice(l))
 }
 
 /// Switched on: unless the player switched it off.
@@ -100,7 +117,9 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
         "addon_announce_try" => {
             let rule: Rule = serde_json::from_value(args.get("rule").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
             let sample = Values { stop: "Central Station".into(), next: "Town Hall".into(), line: "12".into(), to: "Airport".into(), minutes: Some(8), diversion: vec!["Market Square".into()] };
-            let segments = segments(&rule, &sample, &BTreeMap::new()).ok_or("This rule has nothing to say.")?;
+            let map = args.get("map").and_then(Value::as_str).unwrap_or("");
+            let tongues = if map.is_empty() { MapStops::default().tongues() } else { map_stops(map).tongues() };
+            let segments = segments(&rule, &sample, &tongues).ok_or("This rule has nothing to say.")?;
             play(&segments)?;
             return Ok(json!({ "ok": true }));
         }
@@ -113,20 +132,30 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
         }
         "addon_announce_fix" => {
             let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            let (map, stop, fix) = (text("map"), text("stop"), text("fix"));
+            let (map, lang, stop, said) = (text("map"), text("lang"), text("stop"), text("text"));
             let _files = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut m = map_stops(&map);
-            if fix.trim().is_empty() {
-                m.fixes.remove(&stop);
+            let names = m.names.entry(lang).or_default();
+            if said.trim().is_empty() {
+                names.remove(&stop);
             } else {
-                m.fixes.insert(stop, fix.trim().to_string());
+                names.insert(stop, said.trim().to_string());
             }
+            keep_map(&m)?;
+            return Ok(options(&map));
+        }
+        "addon_announce_map" => {
+            let map = args.get("map").and_then(Value::as_str).unwrap_or("").to_string();
+            let _files = FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut m = map_stops(&map);
+            m.main = args.get("main").and_then(Value::as_str).unwrap_or("en").to_string();
+            m.others = serde_json::from_value(args.get("others").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
             keep_map(&m)?;
             return Ok(options(&map));
         }
         "addon_announce_preview" => {
             let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            preview(&text("stop"), &text("fix"))?;
+            preview(&text("lang"), &text("stop"), &text("text"))?;
             return Ok(json!({ "ok": true }));
         }
         "addon_announce_set" => {
@@ -142,8 +171,9 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
             if !s.busy {
                 s.busy = true;
                 s.error.clear();
-                std::thread::spawn(|| {
-                    let done = install();
+                let lang = args.get("voice").and_then(Value::as_str).unwrap_or("en").to_string();
+                std::thread::spawn(move || {
+                    let done = install(&lang);
                     let mut s = state();
                     s.busy = false;
                     s.error = done.err().unwrap_or_default();
@@ -163,6 +193,18 @@ struct MapStops {
     map: String,
     stops: std::collections::BTreeSet<String>,
     fixes: BTreeMap<String, String>,
+    /// By language, how its stops are said.
+    names: BTreeMap<String, BTreeMap<String, String>>,
+    main: String,
+    others: Vec<Other>,
+}
+
+impl MapStops {
+    fn tongues(&self) -> Tongues {
+        let main = if LANGUAGES.contains(&self.main.as_str()) { self.main.clone() } else { "en".into() };
+        let others = self.others.iter().filter(|o| o.lang != main && LANGUAGES.contains(&o.lang.as_str())).cloned().collect();
+        Tongues { main, others, names: self.names.clone() }
+    }
 }
 
 /// One writer at a time for the maps' files (the page and the worker).
@@ -176,6 +218,11 @@ fn map_file(map: &str) -> PathBuf {
 fn map_stops(map: &str) -> MapStops {
     let mut m: MapStops = std::fs::read(map_file(map)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     m.map = map.to_string();
+    // (the pronunciations of before the languages were the English voice's)
+    if !m.fixes.is_empty() {
+        let fixes = std::mem::take(&mut m.fixes);
+        m.names.entry("en".into()).or_default().extend(fixes);
+    }
     m
 }
 
@@ -205,8 +252,12 @@ fn options(map: &str) -> Value {
     maps.sort();
     let map = maps.iter().find(|m| *m == map).or_else(|| maps.iter().find(|m| **m == state().map)).or_else(|| maps.first()).cloned().unwrap_or_default();
     let m = map_stops(&map);
-    let stops: Vec<Value> = m.stops.iter().map(|n| json!({ "name": n, "auto": spoken(n, &BTreeMap::new()), "fix": m.fixes.get(n).cloned().unwrap_or_default() })).collect();
-    json!({ "settings": settings(), "rules": rules(), "sounds": sounds(), "folder": home().join("sounds"), "maps": maps, "map": map, "stops": stops })
+    let stops: Vec<Value> = m.stops.iter().map(|n| json!({ "name": n, "auto": clean(n) })).collect();
+    let t = m.tongues();
+    let voices: Vec<Value> = VOICES.iter().map(|v| json!({ "lang": v.0, "label": v.1, "installed": has_voice(v.0) })).collect();
+    let built: BTreeMap<&str, BTreeMap<&str, &str>> =
+        ["line", "next", "next_last", "here", "here_last"].into_iter().map(|id| (id, LANGUAGES.into_iter().filter_map(|l| Some((l, translation(id, l)?))).collect())).collect();
+    json!({ "settings": settings(), "rules": rules(), "sounds": sounds(), "folder": home().join("sounds"), "maps": maps, "map": map, "stops": stops, "names": m.names, "main": t.main, "others": t.others, "voices": voices, "translations": built })
 }
 
 /// The player's own sounds: the WAV files of the sounds folder (made here).
@@ -242,9 +293,9 @@ fn play(segments: &[Segment]) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn preview(stop: &str, fix: &str) -> Result<(), String> {
-    let fixes = BTreeMap::from([(stop.to_string(), fix.to_string())]);
-    play(&[Segment::Say(format!("Next stop: {}.", spoken(stop, &fixes)))])
+fn preview(lang: &str, stop: &str, text: &str) -> Result<(), String> {
+    let said = if text.trim().is_empty() { clean(stop) } else { text.trim().to_string() };
+    play(&[Segment::Say(lang.to_string(), said)])
 }
 
 fn download(url: &str) -> Result<Vec<u8>, String> {
@@ -260,7 +311,7 @@ fn put(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn install() -> Result<(), String> {
+fn install(lang: &str) -> Result<(), String> {
     let home = home();
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     if !piper().is_file() {
@@ -273,8 +324,9 @@ fn install() -> Result<(), String> {
         archive.extract(&home).map_err(|e| e.to_string())?;
     }
     // (the model last: with it everything is there)
-    for name in [format!("{VOICE}.onnx.json"), format!("{VOICE}.onnx")] {
-        put(&home.join(&name), &download(&format!("{VOICE_URL}{name}"))?)?;
+    let (file, url) = voice(lang);
+    for name in [format!("{file}.onnx.json"), format!("{file}.onnx")] {
+        put(&home.join(&name), &download(&format!("{url}{name}"))?)?;
     }
     Ok(())
 }
@@ -284,15 +336,19 @@ fn install() -> Result<(), String> {
 enum Segment {
     Chime,
     Pause(f64),
-    Say(String),
+    /// A language and its words.
+    Say(String, String),
     /// A sound of the player's folder, and its size (a changed file makes a new clip).
     File(String, u64),
 }
 
-/// A rule's parts filled in. None: nothing to play (a sentence asks for what there is none of).
-fn segments(rule: &Rule, values: &Values, fixes: &BTreeMap<String, String>) -> Option<Vec<Segment>> {
+/// A rule's parts filled in, each sentence in every language of the map that has it and a voice.
+/// None: nothing to play (a sentence asks for what there is none of).
+fn segments(rule: &Rule, values: &Values, tongues: &Tongues) -> Option<Vec<Segment>> {
     let mut out = Vec::new();
-    for Part { kind, text, seconds, .. } in &rule.parts {
+    let mut languages = vec![tongues.main.as_str()];
+    languages.extend(tongues.others.iter().map(|o| o.lang.as_str()));
+    for Part { kind, text, seconds, texts } in &rule.parts {
         match kind.as_str() {
             "chime" => out.push(Segment::Chime),
             "pause" => out.push(Segment::Pause(*seconds)),
@@ -304,49 +360,66 @@ fn segments(rule: &Rule, values: &Values, fixes: &BTreeMap<String, String>) -> O
                     out.push(Segment::File(name, size));
                 }
             }
-            "say" if !text.trim().is_empty() => out.push(Segment::Say(render(text, values, fixes)?)),
+            "say" => {
+                // (the player's words, else the built-in translation)
+                let words = |lang: &str| {
+                    let mine = if lang == "en" { Some(text.as_str()) } else { texts.get(lang).map(String::as_str) };
+                    mine.filter(|t| !t.trim().is_empty()).or_else(|| translation(&rule.id, lang))
+                };
+                let mut said: Vec<(&str, &str)> = languages.iter().filter(|l| has_voice(l)).filter_map(|l| Some((*l, words(l)?))).collect();
+                // (nothing in the map's languages: the English sentence)
+                if said.is_empty() && !text.trim().is_empty() {
+                    said.push(("en", text));
+                }
+                for (k, (lang, words)) in said.iter().enumerate() {
+                    if k > 0 {
+                        out.push(Segment::Pause(0.5));
+                    }
+                    out.extend(render(lang, words, values, tongues)?.into_iter().map(|p| Segment::Say(p.lang, p.text)));
+                }
+            }
             _ => {}
         }
     }
     (!out.is_empty()).then_some(out)
 }
 
-/// The clip's file, the same for the same sounds and voice.
+/// The clip's file, the same for the same sounds and voices.
 fn clip(segments: &[Segment]) -> String {
-    let sum = Sha256::digest(format!("{VOICE}|{segments:?}").as_bytes());
+    let sum = Sha256::digest(format!("{segments:?}").as_bytes());
     format!("{}.wav", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Words in a language's voice as samples, each stretch made once (a stop's name is in many
+/// sentences).
+fn speech(lang: &str, text: &str) -> Result<Vec<u8>, String> {
+    let folder = home().join("speech");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let sum = Sha256::digest(format!("{}|{text}", voice(lang).0).as_bytes());
+    let file = folder.join(format!("{}.wav", sum.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()));
+    if !file.is_file() {
+        speak(lang, text, &file)?;
+    }
+    let wav = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let samples = decode_wav(&wav, RATE).ok_or("Piper made a file that cannot be read")?;
+    Ok(trim_quiet(&samples, RATE).to_vec())
 }
 
 /// The segments joined into one WAV: one sound, so nothing talks over itself.
 fn make(segments: &[Segment], to: &Path) -> Result<(), String> {
-    // (Piper's rate; taken from the speech when there is some)
-    let mut rate = 22_050;
-    let mut spoken = Vec::new();
-    for s in segments {
-        if let Segment::Say(text) = s {
-            let file = to.with_extension("say.wav");
-            speak(text, &file)?;
-            let wav = std::fs::read(&file).map_err(|e| e.to_string())?;
-            let _ = std::fs::remove_file(&file);
-            let (r, samples) = read_wav(&wav).ok_or("Piper made a file that cannot be read")?;
-            rate = r;
-            spoken.push(samples.to_vec());
-        }
-    }
-    let mut spoken = spoken.into_iter();
     let mut all = Vec::new();
     for s in segments {
         match s {
-            Segment::Chime => all.extend(chime(rate)),
-            Segment::Pause(seconds) => all.extend(silence(rate, *seconds)),
-            Segment::Say(_) => all.extend(spoken.next().unwrap_or_default()),
+            Segment::Chime => all.extend(chime(RATE)),
+            Segment::Pause(seconds) => all.extend(silence(RATE, *seconds)),
+            Segment::Say(lang, text) => all.extend(speech(lang, text)?),
             Segment::File(name, _) => {
                 let wav = std::fs::read(home().join("sounds").join(name)).map_err(|e| format!("{name}: {e}"))?;
-                all.extend(decode_wav(&wav, rate).ok_or_else(|| format!("{name}: not a 16-bit PCM WAV file"))?);
+                all.extend(decode_wav(&wav, RATE).ok_or_else(|| format!("{name}: not a 16-bit PCM WAV file"))?);
             }
         }
     }
-    put(to, &write_wav(rate, &all))
+    put(to, &write_wav(RATE, &all))
 }
 
 /// A clip's length, read once.
@@ -364,14 +437,14 @@ fn length(path: &Path) -> f64 {
 /// How long Piper may take for one clip before it is stopped (a slow PC, a first start).
 const PIPER_TIME: Duration = Duration::from_secs(90);
 
-fn speak(text: &str, to: &Path) -> Result<(), String> {
+fn speak(lang: &str, text: &str, to: &Path) -> Result<(), String> {
     let part = to.with_extension("part");
     let _ = std::fs::remove_file(&part);
     // (into a file, not a pipe: it can be read however Piper ends)
     let said = home().join("piper.log");
     let errors = std::fs::File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?;
     let mut cmd = Command::new(piper());
-    cmd.arg("--model").arg(model()).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors);
+    cmd.arg("--model").arg(model(lang)).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -529,14 +602,14 @@ fn serve(plugin_dir: &Path) {
     let names = wanted(plugin_dir, &data);
     let folder = data.join("announce");
     let ready = installed() && on();
-    let fixes = map_stops(&state().map.clone()).fixes;
+    let tongues = map_stops(&state().map.clone()).tongues();
     let mut files = BTreeMap::new();
     let mut made = 0;
     for w in names.iter().filter(|_| ready) {
         let Some(rule) = rules.iter().find(|r| r.on && r.id == w.rule) else { continue };
         let closed = diverted.get(&w.line.trim().to_lowercase()).cloned().unwrap_or_default();
         let values = Values { stop: w.stop.clone(), next: w.next.clone(), line: w.line.clone(), to: w.to.clone(), minutes: w.minutes, diversion: closed };
-        let Some(parts) = segments(rule, &values, &fixes) else {
+        let Some(parts) = segments(rule, &values, &tongues) else {
             files.insert(w.id.clone(), json!({ "skip": true }));
             continue;
         };
@@ -585,9 +658,11 @@ mod tests {
     fn a_rule_becomes_one_clip() {
         let rule = &built_in(&Settings::default())[1];
         let values = Values { stop: "Depot".into(), ..Default::default() };
-        let parts = segments(rule, &values, &BTreeMap::new()).unwrap();
-        assert_eq!(parts, [Segment::Chime, Segment::Say("Next stop: Depot.".into())]);
+        let tongues = MapStops::default().tongues();
+        // (no voice downloaded here: the English sentence)
+        let parts = segments(rule, &values, &tongues).unwrap();
+        assert_eq!(parts, [Segment::Chime, Segment::Say("en".into(), "Next stop: Depot.".into())]);
         assert_ne!(clip(&parts), clip(&parts[1..]));
-        assert_eq!(segments(rule, &Values::default(), &BTreeMap::new()), None);
+        assert_eq!(segments(rule, &Values::default(), &tongues), None);
     }
 }

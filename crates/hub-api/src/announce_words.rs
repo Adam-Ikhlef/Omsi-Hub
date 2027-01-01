@@ -30,8 +30,8 @@ pub struct Part {
     pub kind: String,
     pub text: String,
     pub seconds: f64,
-    /// The sentence's language (only English so far).
-    pub language: String,
+    /// The sentence in the other languages (`text` is the English one).
+    pub texts: BTreeMap<String, String>,
 }
 
 /// When (`trigger`: trip_start, depart, before, arrive), only if, and what is played.
@@ -64,7 +64,7 @@ pub fn built_in(s: &Settings) -> Vec<Rule> {
             parts.push(Part { kind: "chime".into(), ..Default::default() });
         }
         let text = if mine.trim().is_empty() { text } else { mine };
-        parts.push(Part { kind: "say".into(), text: text.into(), language: "en".into(), ..Default::default() });
+        parts.push(Part { kind: "say".into(), text: text.into(), ..Default::default() });
         Rule { id: id.into(), name: name.into(), on: true, trigger: trigger.into(), distance: 150, at: at.into(), parts, ..Default::default() }
     };
     vec![
@@ -88,65 +88,161 @@ pub struct Values {
     pub diversion: Vec<String>,
 }
 
-fn list(names: &[String]) -> String {
-    match names.split_last() {
-        None => String::new(),
-        Some((one, [])) => one.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+/// The languages there are voices for.
+pub const LANGUAGES: [&str; 4] = ["en", "de", "fr", "ar"];
+
+/// An extra language of a map, and whether its stop names are the translated ones (else the
+/// original names, said by the main language's voice).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Other {
+    pub lang: String,
+    pub translated: bool,
+}
+
+/// A map's languages and how its stops are said in each.
+#[derive(Debug, Clone, Default)]
+pub struct Tongues {
+    pub main: String,
+    pub others: Vec<Other>,
+    /// By language, then the stop's name on the map.
+    pub names: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// A stretch of speech in one voice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub lang: String,
+    pub text: String,
+}
+
+/// The built-in sentences in the other languages.
+pub fn translation(rule: &str, lang: &str) -> Option<&'static str> {
+    let i = ["line", "next", "next_last", "here", "here_last"].iter().position(|r| *r == rule)?;
+    let all = match lang {
+        "de" => [
+            "Dies ist Linie {line} nach {to}.",
+            "Nächste Haltestelle: {stop}.",
+            "Nächste Haltestelle: {stop}. Dort endet diese Fahrt.",
+            "Haltestelle {stop}.",
+            "{stop}. Endstation. Bitte alle aussteigen.",
+        ],
+        "fr" => [
+            "Ligne {line}, direction {to}.",
+            "Prochain arrêt : {stop}.",
+            "Prochain arrêt : {stop}, terminus de ce bus.",
+            "Arrêt {stop}.",
+            "{stop}. Terminus. Tous les voyageurs sont invités à descendre.",
+        ],
+        "ar" => [
+            "هذا الخط {line} المتجه إلى {to}.",
+            "المحطة التالية: {stop}.",
+            "المحطة التالية: {stop}، وهي المحطة الأخيرة.",
+            "هذه محطة {stop}.",
+            "{stop}. هذه هي المحطة الأخيرة. الرجاء من جميع الركاب النزول.",
+        ],
+        _ => return None,
+    };
+    Some(all[i])
+}
+
+fn and(lang: &str) -> &'static str {
+    match lang {
+        "de" => " und ",
+        "fr" => " et ",
+        "ar" => " و ",
+        _ => " and ",
     }
 }
 
-fn time_words(minutes: i64) -> String {
-    match minutes {
-        ..=0 => "less than a minute".into(),
-        1 => "1 minute".into(),
-        n => format!("{n} minutes"),
+fn time_words(lang: &str, minutes: i64) -> String {
+    let m = minutes.max(0);
+    match (lang, m) {
+        ("de", 0) => "weniger als eine Minute".into(),
+        ("de", 1) => "1 Minute".into(),
+        ("de", _) => format!("{m} Minuten"),
+        ("fr", 0) => "moins d'une minute".into(),
+        ("fr", 1) => "1 minute".into(),
+        ("ar", 0) => "أقل من دقيقة".into(),
+        ("ar", 1) => "دقيقة واحدة".into(),
+        ("ar", 2) => "دقيقتان".into(),
+        ("ar", 3..=10) => format!("{m} دقائق"),
+        ("ar", _) => format!("{m} دقيقة"),
+        (_, 0) => "less than a minute".into(),
+        (_, 1) => "1 minute".into(),
+        _ => format!("{m} minutes"),
     }
 }
 
-/// The sentence with its places filled, on one line. None: it asks for something there is none
-/// of (no diversion, no time), so it is not to be said.
-pub fn render(text: &str, v: &Values, fixes: &BTreeMap<String, String>) -> Option<String> {
-    let name = |n: &str| spoken(n, fixes);
-    let closed: Vec<String> = v.diversion.iter().map(|n| name(n)).collect();
-    let places = [
-        ("{stop}", name(&v.stop)),
-        ("{next}", name(&v.next)),
-        ("{to}", name(&v.to)),
-        ("{line}", v.line.clone()),
-        ("{timeleftterminus}", v.minutes.map(time_words).unwrap_or_default()),
-        ("{diversion}", list(&closed)),
-    ];
-    let mut out = String::new();
+impl Tongues {
+    /// A stop's name in a sentence of `lang`: what the player typed for that language, or the
+    /// original name in the main language's voice.
+    fn stop(&self, lang: &str, name: &str) -> Piece {
+        let main = if self.main.is_empty() { "en" } else { &self.main };
+        let translated = lang == main || self.others.iter().any(|o| o.lang == lang && o.translated);
+        let typed = |l: &str| self.names.get(l).and_then(|n| n.get(name)).map(|t| t.trim()).filter(|t| !t.is_empty());
+        if translated {
+            if let Some(text) = typed(lang) {
+                return Piece { lang: lang.into(), text: text.into() };
+            }
+        }
+        // (no translation: the original, as the main language says it)
+        Piece { lang: main.into(), text: typed(main).map_or_else(|| clean(name), str::to_string) }
+    }
+}
+
+/// The sentence of `lang` with its places filled, as stretches per voice. None: it asks for
+/// something there is none of (no diversion, no time), so it is not to be said.
+pub fn render(lang: &str, text: &str, v: &Values, t: &Tongues) -> Option<Vec<Piece>> {
+    fn push(out: &mut Vec<Piece>, lang: &str, text: &str) {
+        match out.last_mut() {
+            Some(last) if last.lang == lang => last.text.push_str(text),
+            _ => out.push(Piece { lang: lang.into(), text: text.into() }),
+        }
+    }
+    let mut out = Vec::new();
     let mut rest = text;
     // (in one pass: a name with braces in it is left alone)
     while let Some(i) = rest.find('{') {
-        out.push_str(&rest[..i]);
+        push(&mut out, lang, &rest[..i]);
         rest = &rest[i..];
-        match places.iter().find(|(k, _)| rest.starts_with(k)) {
-            Some((k, value)) => {
-                if value.is_empty() {
+        let Some(end) = rest.find('}') else { break };
+        let stop = |name: &str, out: &mut Vec<Piece>| {
+            if name.is_empty() {
+                return None;
+            }
+            let p = t.stop(lang, name);
+            push(out, &p.lang, &p.text);
+            Some(())
+        };
+        match &rest[..=end] {
+            "{stop}" => stop(&v.stop, &mut out)?,
+            "{next}" => stop(&v.next, &mut out)?,
+            "{to}" => stop(&v.to, &mut out)?,
+            "{line}" => push(&mut out, lang, &v.line),
+            "{timeleftterminus}" => push(&mut out, lang, &time_words(lang, v.minutes?)),
+            "{diversion}" => {
+                if v.diversion.is_empty() {
                     return None;
                 }
-                out.push_str(value);
-                rest = &rest[k.len()..];
+                for (k, name) in v.diversion.iter().enumerate() {
+                    if k > 0 {
+                        push(&mut out, lang, if k + 1 == v.diversion.len() { and(lang) } else { ", " });
+                    }
+                    stop(name, &mut out)?;
+                }
             }
-            None => {
-                out.push('{');
-                rest = &rest[1..];
-            }
+            other => push(&mut out, lang, other),
         }
+        rest = &rest[end + 1..];
     }
-    out.push_str(rest);
-    Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
-/// How a stop's name is said: the player's own way for it, else the name cleaned up.
-pub fn spoken(name: &str, fixes: &BTreeMap<String, String>) -> String {
-    match fixes.get(name).map(|f| f.trim()).filter(|f| !f.is_empty()) {
-        Some(fix) => fix.to_string(),
-        None => clean(name),
+    push(&mut out, lang, rest);
+    for p in &mut out {
+        p.text = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
     }
+    // (a lone full stop between two voices is not spoken)
+    out.retain(|p| p.text.chars().any(char::is_alphanumeric));
+    Some(out)
 }
 
 /// Map makers' codes (in square brackets) dropped, underscores and slashes made pauses, and the
@@ -250,6 +346,17 @@ pub fn decode_wav(wav: &[u8], rate: u32) -> Option<Vec<u8>> {
     }
 }
 
+/// Samples without the quiet before and after them (speech spliced into a sentence).
+pub fn trim_quiet(samples: &[u8], rate: u32) -> &[u8] {
+    let loud = |s: &[u8]| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 300;
+    let all = samples.len() / 2;
+    let Some(first) = samples.chunks_exact(2).position(loud) else { return samples };
+    let last = all - 1 - samples.chunks_exact(2).rev().position(loud).unwrap_or(0);
+    // (a short breath left)
+    let keep = rate as usize / 25;
+    &samples[first.saturating_sub(keep) * 2..(last + keep + 1).min(all) * 2]
+}
+
 pub fn silence(rate: u32, seconds: f64) -> Vec<u8> {
     vec![0; (f64::from(rate) * seconds.clamp(0.0, 10.0)) as usize * 2]
 }
@@ -277,11 +384,16 @@ mod tests {
         assert_eq!(clean("Hbf"), "Hauptbahnhof");
         assert_eq!(clean("Egerstr. [12]"), "Egerstraße");
         assert_eq!(clean("Spandau_Bf/Markt"), "Spandau Bahnhof, Markt");
-        let fixes = BTreeMap::from([("Hbf".to_string(), "Central Station".to_string())]);
-        let v = Values { stop: "Hbf".into(), minutes: Some(12), diversion: vec!["A".into(), "B".into(), "C".into()], ..Default::default() };
-        assert_eq!(render("{stop} in {timeleftterminus}", &v, &fixes).unwrap(), "Central Station in 12 minutes");
-        assert_eq!(render("Closed: {diversion}.", &v, &fixes).unwrap(), "Closed: A, B and C.");
-        assert_eq!(render("Closed: {diversion}.", &Values::default(), &fixes), None);
+        let mut t = Tongues { main: "de".into(), others: vec![Other { lang: "ar".into(), translated: false }], ..Default::default() };
+        let v = Values { stop: "Hbf".into(), minutes: Some(12), diversion: vec!["A".into(), "B".into()], ..Default::default() };
+        let piece = |lang: &str, text: &str| Piece { lang: lang.into(), text: text.into() };
+        assert_eq!(render("en", "{stop} in {timeleftterminus}", &v, &t).unwrap(), [piece("de", "Hauptbahnhof"), piece("en", "in 12 minutes")]);
+        assert_eq!(render("ar", "محطة {stop}.", &v, &t).unwrap(), [piece("ar", "محطة"), piece("de", "Hauptbahnhof")]);
+        assert_eq!(render("de", "Gesperrt: {diversion}.", &v, &t).unwrap(), [piece("de", "Gesperrt: A und B.")]);
+        t.others[0].translated = true;
+        t.names.entry("ar".into()).or_default().insert("Hbf".into(), "المحطة".into());
+        assert_eq!(render("ar", "محطة {stop}.", &v, &t).unwrap(), [piece("ar", "محطة المحطة.")]);
+        assert_eq!(render("en", "Closed: {diversion}.", &Values::default(), &t), None);
     }
 
     #[test]
