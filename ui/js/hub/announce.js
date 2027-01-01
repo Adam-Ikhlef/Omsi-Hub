@@ -11,6 +11,9 @@ const WHEN = [
   ['depart', 'The bus leaves a stop'],
   ['before', 'A distance before a stop'],
   ['arrive', 'The bus reaches a stop'],
+  ['doors_open', 'The doors open at a stop'],
+  ['doors_close', 'The doors close at a stop'],
+  ['hotkey', 'You press a key'],
 ];
 const WHERE = [
   ['any', 'Any stop'],
@@ -22,12 +25,13 @@ const PLAY = [
   ['chime', 'Chime'],
   ['say', 'Sentence'],
   ['pause', 'Pause'],
+  ['file', 'Sound file'],
 ];
 const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0';
 const grow = 'flex:1;min-width:200px';
 
 /** One rule's "when", "only if" and "play". */
-function Rule({ rule, builtIn, change, remove, fail }) {
+function Rule({ rule, sounds, builtIn, change, remove, fail }) {
   const set = (more) => change({ ...rule, ...more });
   const part = (i, more) => set({ parts: rule.parts.map((p, k) => (k === i ? { ...p, ...more } : p)) });
   const move = (i, by) => {
@@ -43,12 +47,14 @@ function Rule({ rule, builtIn, change, remove, fail }) {
       <span style="width:90px">When</span>
       <${Select} raw value=${rule.trigger} options=${WHEN} onChange=${(trigger) => set({ trigger })} />
       ${rule.trigger === 'before' && html`<${Input} raw value=${String(rule.distance)} style="width:90px" onInput=${(v) => set({ distance: Math.min(5000, Number(v.replace(/\D/g, '')) || 0) })} /><span>metres</span>`}
+      ${rule.trigger === 'hotkey' && html`<${Input} raw value=${rule.key} placeholder="F10 or Ctrl+KeyH" style="width:170px" onInput=${(key) => set({ key })} />`}
     </div>
     <div style=${row}>
       <span style="width:90px">Only if</span>
       <${Select} raw value=${rule.at} options=${WHERE} onChange=${(at) => set({ at })} />
       <${Input} raw value=${rule.line} placeholder="any line" style="width:110px" onInput=${(line) => set({ line })} />
       <${Input} raw value=${rule.stop} placeholder="any stop name" style="width:180px" onInput=${(stop) => set({ stop })} />
+      <${Input} raw value=${rule.map} placeholder="any map" style="width:140px" onInput=${(map) => set({ map })} />
     </div>
     <${Switch} checked=${rule.diversion} label="Only when the line has a diversion (company mode)" onChange=${(diversion) => set({ diversion })} />
     <p style="margin:8px 0 2px">Play, in this order</p>
@@ -56,6 +62,7 @@ function Rule({ rule, builtIn, change, remove, fail }) {
       (p, i) => html`<div style=${row}>
         <${Select} raw value=${p.kind} options=${PLAY} onChange=${(kind) => part(i, { kind })} />
         ${p.kind === 'say' && html`<${Input} raw value=${p.text} placeholder="Type the sentence" style=${grow} onInput=${(text) => part(i, { text })} />`}
+        ${p.kind === 'file' && html`<${Select} raw value=${p.text} placeholder="Choose a sound" options=${sounds.map((n) => [n, n])} onChange=${(text) => part(i, { text })} />`}
         ${p.kind === 'pause' && html`<${Input} raw value=${String(p.seconds)} style="width:70px" onInput=${(v) => part(i, { seconds: Math.min(10, Number(v.replace(/[^0-9.]/g, '')) || 0) })} /><span>seconds</span>`}
         <${Button} icon="expand_less" label="Up" onClick=${() => move(i, -1)} />
         <${Button} icon="expand_more" label="Down" onClick=${() => move(i, 1)} />
@@ -101,7 +108,7 @@ function Options() {
   };
   const addRule = () => {
     const id = `r${Date.now()}`;
-    edit([...rules, { id, name: 'My announcement', on: true, trigger: 'depart', distance: 150, line: '', stop: '', at: 'any', diversion: false, parts: [{ kind: 'say', text: '', seconds: 0, language: 'en' }] }]);
+    edit([...rules, { id, name: 'My announcement', on: true, trigger: 'depart', distance: 150, line: '', stop: '', at: 'any', diversion: false, map: '', key: '', parts: [{ kind: 'say', text: '', seconds: 0, language: 'en' }] }]);
     setOpen(id);
   };
   return html`<div style="margin-top:12px">
@@ -118,7 +125,7 @@ function Options() {
           <${Button} icon=${open === rule.id ? 'expand_less' : 'expand_more'} label="Edit" onClick=${() => setOpen(open === rule.id ? null : rule.id)} />
         </div>
         ${open === rule.id &&
-        html`<${Rule} rule=${rule} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
+        html`<${Rule} rule=${rule} sounds=${o.sounds} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
           change=${(next) => edit(rules.map((r) => (r.id === rule.id ? next : r)))}
           remove=${() => edit(rules.filter((r) => r.id !== rule.id))} />`}
       </div>`,
@@ -127,6 +134,12 @@ function Options() {
       <${Button} icon="add" label="Add announcement" onClick=${addRule} />
       <${Button} icon="check" label=${changed ? 'Save announcements' : 'Saved'} disabled=${!changed} onClick=${() => run('addon_announce_rules', { rules, map: o.map })} />
       <${Button} icon="refresh" label="Restore built-in ones" onClick=${() => run('addon_announce_restore', { map: o.map })} />
+    </div>
+    <p style="margin:12px 0 2px"><b>Your sounds</b></p>
+    <p class="muted small" style="margin:0;word-break:break-all">Put 16-bit WAV files into ${o.folder}, then refresh.</p>
+    <div style=${row}>
+      <${Button} icon="folder_open" label="Open folder" onClick=${() => call('addon_announce_folder').catch(fail)} />
+      <${Button} icon="refresh" label="Refresh sounds" onClick=${() => run('addon_announce_options', { map: o.map }, true)} />
     </div>
     <p style="margin:12px 0 2px"><b>Pronunciation</b></p>
     ${o.maps.length === 0

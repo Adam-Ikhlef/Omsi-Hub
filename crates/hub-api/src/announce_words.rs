@@ -49,6 +49,10 @@ pub struct Rule {
     /// "any", "first", "last" or "not_last": which stop of the trip.
     pub at: String,
     pub diversion: bool,
+    /// Only on maps whose folder holds this (empty: any).
+    pub map: String,
+    /// The keys of a "hotkey" rule, as openOMSI writes them ("F10", "Ctrl+KeyH").
+    pub key: String,
     pub parts: Vec<Part>,
 }
 
@@ -209,6 +213,43 @@ pub fn write_wav(rate: u32, samples: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A player's sound (16 bit PCM, one or two channels, any rate) as one channel at `rate`.
+pub fn decode_wav(wav: &[u8], rate: u32) -> Option<Vec<u8>> {
+    let u16_at = |i: usize| wav.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| wav.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+        return None;
+    }
+    let (mut at, mut form) = (12, None);
+    loop {
+        let (id, size) = (wav.get(at..at + 4)?, u32_at(at + 4)? as usize);
+        if id == b"fmt " {
+            form = Some((u16_at(at + 8)?, usize::from(u16_at(at + 10)?), u32_at(at + 12)?, u16_at(at + 22)?));
+        } else if id == b"data" {
+            let (kind, channels, from, bits) = form?;
+            if !(kind == 1 || kind == 0xFFFE) || bits != 16 || !(1..=2).contains(&channels) || from == 0 {
+                return None;
+            }
+            let data = &wav[at + 8..wav.len().min(at + 8 + size)];
+            let mono: Vec<f64> = data.chunks_exact(2 * channels).map(|f| f.chunks_exact(2).map(|s| f64::from(i16::from_le_bytes([s[0], s[1]]))).sum::<f64>() / channels as f64).collect();
+            // (a minute is plenty, and keeps the clip small)
+            let n = ((mono.len() as u64 * u64::from(rate) / u64::from(from)) as usize).min(rate as usize * 60);
+            return Some(
+                (0..n)
+                    .flat_map(|i| {
+                        let x = i as f64 * f64::from(from) / f64::from(rate);
+                        let k = x as usize;
+                        let a = mono[k.min(mono.len() - 1)];
+                        let b = mono[(k + 1).min(mono.len() - 1)];
+                        ((a + (b - a) * x.fract()) as i16).to_le_bytes()
+                    })
+                    .collect(),
+            );
+        }
+        at += 8 + size + (size & 1);
+    }
+}
+
 pub fn silence(rate: u32, seconds: f64) -> Vec<u8> {
     vec![0; (f64::from(rate) * seconds.clamp(0.0, 10.0)) as usize * 2]
 }
@@ -248,6 +289,8 @@ mod tests {
         let wav = write_wav(1000, &[0x34, 0x12]);
         assert_eq!(read_wav(&wav), Some((1000, &[0x34u8, 0x12][..])));
         assert_eq!(chime(1000).len(), 930 * 2);
+        assert_eq!(decode_wav(&wav, 2000), Some(vec![0x34, 0x12, 0x34, 0x12]));
+        assert_eq!(decode_wav(b"nonsense", 2000), None);
         assert_eq!(built_in(&Settings::default()).len(), 5);
     }
 }

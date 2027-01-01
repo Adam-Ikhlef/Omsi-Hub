@@ -14,6 +14,7 @@ local trip = nil -- the trip now: stops by number, first, last
 local items, order, older = {}, {}, {} -- asked for: this trip's, and the ids of the one before
 local dirty = false
 local queue = {}
+local bind -- (the hotkeys, further down)
 local clock, busy = 0, 0
 
 -- into data/announce.log, beside Omsi-Hub's lines; a line said again and again is written once
@@ -52,6 +53,8 @@ end
 -- whether a rule of `trigger` can concern stop `number`
 local function reaches(trigger, number)
   if trigger == "trip_start" then return number == trip.first end
+  if trigger == "doors_open" or trigger == "doors_close" then return true end
+  if trigger == "hotkey" then return false end
   return number > trip.first
 end
 
@@ -68,7 +71,7 @@ end
 local function request(rule, number, d)
   local after = trip.names[following(number)]
   local item = { rule = rule.id, stop = trip.names[number], next = trip.names[number], line = trip.line, to = trip.names[trip.last] }
-  if rule.trigger == "arrive" or rule.trigger == "trip_start" then item.next = after end
+  if rule.trigger == "arrive" or rule.trigger == "trip_start" or rule.trigger:find("^doors") then item.next = after end
   if rule.time then item.minutes = minutes(d) end
   local id = table.concat({ item.rule, item.stop, item.next, item.line, item.to, tostring(item.minutes) }, "|")
   if not items[id] then
@@ -165,6 +168,7 @@ function M.look()
       for _, name in ipairs(v.diverted or {}) do diverted[name] = true end
       conf, conf_text = { rules = v.rules or {}, diverted = diverted }, text
       if trip then trip.key = nil end
+      bind()
     end
     return
   end
@@ -212,6 +216,18 @@ function M.depart()
   fire("depart", next.number, 2)
 end
 
+local function add(rule, number, d, pause)
+  queue[#queue + 1] = { id = request(rule, number, d), wait = pause, late = clock + 25, rule = rule.id }
+end
+
+-- where stop `number` stands: as the game has it now, else as it was at the trip's start
+local function place(d, number)
+  local next = d.next_stop
+  if next.x and next.y then return next.x, next.y end
+  local at = trip.at[number]
+  if at then return at[1], at[2] end
+end
+
 -- the rules that fire a distance before a stop
 local function approach()
   if not (trip and omsi.position) then return end
@@ -221,14 +237,70 @@ local function approach()
       d = d or duty()
       local next = d and d.next_stop
       local number = next and next.number
-      local at = number and trip.at[number]
-      local mark = at and (rule.id .. "|" .. number)
-      if at and number > trip.first and not d.at_stop and not trip.done[mark] and matches(rule, number) then
-        if not x then x, y = omsi.position() end
-        if x and (x - at[1]) ^ 2 + (y - at[2]) ^ 2 <= (tonumber(rule.distance) or 0) ^ 2 then
+      local mark = number and (rule.id .. "|" .. number)
+      if number and trip.names[number] and number > trip.first and not d.at_stop and not trip.done[mark] and matches(rule, number) then
+        local sx, sy = place(d, number)
+        if not sx then
           trip.done[mark] = true
-          queue[#queue + 1] = { id = request(rule, number, d), wait = 0, late = clock + 25, rule = rule.id }
+          log("distance rule: the game gives no position for " .. trip.names[number])
+        else
+          if not x then x, y = omsi.position() end
+          if x then
+            local far = math.sqrt((x - sx) ^ 2 + (y - sy) ^ 2)
+            -- (once a stop: what the rule measures, for the log)
+            if not trip.done["seen " .. mark] then
+              trip.done["seen " .. mark] = true
+              log(string.format("distance rule: %s is %.0f m away, fires at %d m", trip.names[number], far, tonumber(rule.distance) or 0))
+            end
+            if far <= (tonumber(rule.distance) or 0) then
+              trip.done[mark] = true
+              log("distance rule fires for " .. trip.names[number])
+              add(rule, number, d, 0)
+            end
+          end
         end
+      end
+    end
+  end
+end
+
+-- the doors opened or shut at a stop
+local doors = nil
+local function door_rules()
+  local wanted = false
+  for _, rule in ipairs(conf.rules) do
+    if rule.trigger == "doors_open" or rule.trigger == "doors_close" then wanted = true end
+  end
+  if not (wanted and omsi.bus and omsi.bus.doors_open) then return end
+  local open = omsi.bus.doors_open()
+  if open == nil then return end
+  local was = doors
+  doors = open
+  if was == nil or was == open then return end
+  local d = duty()
+  local number = d and d.at_stop and d.next_stop and d.next_stop.number
+  if number then fire(open and "doors_open" or "doors_close", number, 0.3) end
+end
+
+-- a rule's own keys: about the next stop
+local keys = {}
+function bind()
+  for _, id in ipairs(keys) do
+    if omsi.cancel then omsi.cancel(id) end
+  end
+  keys = {}
+  if not (omsi.input and omsi.input.hotkey) then return end
+  for _, rule in ipairs(conf.rules) do
+    if rule.trigger == "hotkey" and rule.key ~= "" then
+      local ok, id = pcall(omsi.input.hotkey, rule.key, function()
+        local d = duty()
+        local number = d and d.next_stop and d.next_stop.number
+        if trip and number and trip.names[number] and matches(rule, number) then add(rule, number, d, 0) end
+      end)
+      if ok then
+        keys[#keys + 1] = id
+      else
+        log("hotkey not understood: " .. rule.key)
       end
     end
   end
@@ -243,6 +315,7 @@ function M.tick(dt)
     if d and d.at_stop and d.next_stop and d.next_stop.number == trip.first then introduce(1) end
   end
   approach()
+  door_rules()
   local head = queue[1]
   if not head then return end
   head.wait = head.wait - dt

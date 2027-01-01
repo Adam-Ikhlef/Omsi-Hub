@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
-use crate::announce_words::{built_in, chime, read_wav, render, silence, spoken, write_wav, Part, Rule, Settings, Values};
+use crate::announce_words::{built_in, chime, decode_wav, read_wav, render, silence, spoken, write_wav, Part, Rule, Settings, Values};
 use crate::online::tr;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -102,6 +102,13 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
             let sample = Values { stop: "Central Station".into(), next: "Town Hall".into(), line: "12".into(), to: "Airport".into(), minutes: Some(8), diversion: vec!["Market Square".into()] };
             let segments = segments(&rule, &sample, &BTreeMap::new()).ok_or("This rule has nothing to say.")?;
             play(&segments)?;
+            return Ok(json!({ "ok": true }));
+        }
+        "addon_announce_folder" => {
+            sounds();
+            if cfg!(windows) {
+                Command::new("explorer").arg(home().join("sounds")).spawn().map_err(|e| e.to_string())?;
+            }
             return Ok(json!({ "ok": true }));
         }
         "addon_announce_fix" => {
@@ -199,7 +206,22 @@ fn options(map: &str) -> Value {
     let map = maps.iter().find(|m| *m == map).or_else(|| maps.iter().find(|m| **m == state().map)).or_else(|| maps.first()).cloned().unwrap_or_default();
     let m = map_stops(&map);
     let stops: Vec<Value> = m.stops.iter().map(|n| json!({ "name": n, "auto": spoken(n, &BTreeMap::new()), "fix": m.fixes.get(n).cloned().unwrap_or_default() })).collect();
-    json!({ "settings": settings(), "rules": rules(), "maps": maps, "map": map, "stops": stops })
+    json!({ "settings": settings(), "rules": rules(), "sounds": sounds(), "folder": home().join("sounds"), "maps": maps, "map": map, "stops": stops })
+}
+
+/// The player's own sounds: the WAV files of the sounds folder (made here).
+fn sounds() -> Vec<String> {
+    let dir = home().join("sounds");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
 }
 
 /// Segments made and played on this computer.
@@ -263,6 +285,8 @@ enum Segment {
     Chime,
     Pause(f64),
     Say(String),
+    /// A sound of the player's folder, and its size (a changed file makes a new clip).
+    File(String, u64),
 }
 
 /// A rule's parts filled in. None: nothing to play (a sentence asks for what there is none of).
@@ -272,6 +296,14 @@ fn segments(rule: &Rule, values: &Values, fixes: &BTreeMap<String, String>) -> O
         match kind.as_str() {
             "chime" => out.push(Segment::Chime),
             "pause" => out.push(Segment::Pause(*seconds)),
+            "file" => {
+                // (a name only: nothing outside the folder)
+                let name = Path::new(text).file_name()?.to_string_lossy().into_owned();
+                let size = std::fs::metadata(home().join("sounds").join(&name)).map_or(0, |m| m.len());
+                if size > 0 {
+                    out.push(Segment::File(name, size));
+                }
+            }
             "say" if !text.trim().is_empty() => out.push(Segment::Say(render(text, values, fixes)?)),
             _ => {}
         }
@@ -308,6 +340,10 @@ fn make(segments: &[Segment], to: &Path) -> Result<(), String> {
             Segment::Chime => all.extend(chime(rate)),
             Segment::Pause(seconds) => all.extend(silence(rate, *seconds)),
             Segment::Say(_) => all.extend(spoken.next().unwrap_or_default()),
+            Segment::File(name, _) => {
+                let wav = std::fs::read(home().join("sounds").join(name)).map_err(|e| format!("{name}: {e}"))?;
+                all.extend(decode_wav(&wav, rate).ok_or_else(|| format!("{name}: not a 16-bit PCM WAV file"))?);
+            }
         }
     }
     put(to, &write_wav(rate, &all))
@@ -481,10 +517,11 @@ fn serve(plugin_dir: &Path) {
     let rules = rules();
     let diverted = diversions();
     // (only what the plugin decides by: the sentences stay here)
+    let map = state().map.to_lowercase();
     let told: Vec<Value> = rules
         .iter()
-        .filter(|r| r.on)
-        .map(|r| json!({ "id": r.id, "trigger": r.trigger, "distance": r.distance, "line": r.line.trim(), "stop": r.stop.trim(), "at": r.at, "diversion": r.diversion, "time": r.parts.iter().any(|p| p.text.contains("{timeleftterminus}")) }))
+        .filter(|r| r.on && map.contains(&r.map.trim().to_lowercase()))
+        .map(|r| json!({ "id": r.id, "trigger": r.trigger, "distance": r.distance, "line": r.line.trim(), "stop": r.stop.trim(), "at": r.at, "diversion": r.diversion, "key": r.key.trim(), "time": r.parts.iter().any(|p| p.text.contains("{timeleftterminus}")) }))
         .collect();
     let lines: Vec<&String> = diverted.keys().collect();
     let _ = publish(&data.join("announce_rules.json"), &json!({ "rules": told, "diverted": lines }).to_string());
