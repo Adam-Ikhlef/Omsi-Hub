@@ -32,6 +32,48 @@ pub struct Part {
     pub seconds: f64,
     /// The sentence in the other languages (`text` is the English one).
     pub texts: BTreeMap<String, String>,
+    /// Played only when the line has a diversion.
+    pub only_diversion: bool,
+}
+
+/// One condition of a step: "diversion", "first", "last", "line" or "stop" (with `value`);
+/// `not` turns it round (a node's "no" way).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Cond {
+    pub kind: String,
+    pub value: String,
+    pub not: bool,
+}
+
+/// A node of the editor: a condition, or something played.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Node {
+    pub id: String,
+    /// "condition", "chime", "say", "pause" or "file".
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub part: Part,
+    pub cond: Cond,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Link {
+    pub from: String,
+    /// The way out: "next", or a condition's "yes" and "no".
+    pub out: String,
+    pub to: String,
+}
+
+/// A rule drawn as nodes, from its trigger ("start").
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Graph {
+    pub nodes: Vec<Node>,
+    pub links: Vec<Link>,
 }
 
 /// When (`trigger`: trip_start, depart, before, arrive), only if, and what is played.
@@ -54,6 +96,47 @@ pub struct Rule {
     /// The keys of a "hotkey" rule, as openOMSI writes them ("F10", "Ctrl+KeyH").
     pub key: String,
     pub parts: Vec<Part>,
+    /// Drawn in the node editor: it is played then, not `parts`.
+    pub graph: Option<Graph>,
+}
+
+/// A step and what must hold for it to be played.
+pub type Step = (Part, Vec<Cond>);
+
+impl Rule {
+    /// The steps in the order they play. A graph is walked from its trigger, each way out of a
+    /// condition with that condition (or its opposite): where the ways meet again the steps after
+    /// appear once for each, and only one of them holds.
+    pub fn steps(&self) -> Vec<Step> {
+        let Some(graph) = &self.graph else {
+            let diversion = Cond { kind: "diversion".into(), ..Default::default() };
+            return self.parts.iter().map(|p| (p.clone(), if p.only_diversion { vec![diversion.clone()] } else { Vec::new() })).collect();
+        };
+        fn walk(g: &Graph, from: &str, out: &str, conds: &mut Vec<Cond>, path: &mut Vec<String>, steps: &mut Vec<Step>, budget: &mut usize) {
+            let Some(to) = g.links.iter().find(|l| l.from == from && l.out == out).map(|l| l.to.as_str()) else { return };
+            // (a loop ends where it closes, and a huge drawing is cut off)
+            if *budget == 0 || path.iter().any(|p| p == to) {
+                return;
+            }
+            *budget -= 1;
+            let Some(node) = g.nodes.iter().find(|n| n.id == to) else { return };
+            path.push(node.id.clone());
+            if node.kind == "condition" {
+                for (out, not) in [("yes", false), ("no", true)] {
+                    conds.push(Cond { not, ..node.cond.clone() });
+                    walk(g, &node.id, out, conds, path, steps, budget);
+                    conds.pop();
+                }
+            } else {
+                steps.push((Part { kind: node.kind.clone(), ..node.part.clone() }, conds.clone()));
+                walk(g, &node.id, "next", conds, path, steps, budget);
+            }
+            path.pop();
+        }
+        let mut steps = Vec::new();
+        walk(graph, "start", "next", &mut Vec::new(), &mut Vec::new(), &mut steps, &mut 300);
+        steps
+    }
 }
 
 /// The five built-in announcements, with the player's earlier wording where there is one.
@@ -86,6 +169,25 @@ pub struct Values {
     pub minutes: Option<i64>,
     /// The stops a diversion closes today.
     pub diversion: Vec<String>,
+    /// The line has a diversion today, and where the stop stands in the trip.
+    pub diverted: bool,
+    pub first: bool,
+    pub last: bool,
+}
+
+impl Values {
+    pub fn holds(&self, c: &Cond) -> bool {
+        let has = |of: &str| !c.value.trim().is_empty() && of.to_lowercase().contains(&c.value.trim().to_lowercase());
+        let yes = match c.kind.as_str() {
+            "diversion" => self.diverted,
+            "first" => self.first,
+            "last" => self.last,
+            "line" => self.line.trim().eq_ignore_ascii_case(c.value.trim()),
+            "stop" => has(&self.stop),
+            _ => return false,
+        };
+        yes != c.not
+    }
 }
 
 /// The languages there are voices for.
@@ -394,6 +496,31 @@ mod tests {
         t.names.entry("ar".into()).or_default().insert("Hbf".into(), "المحطة".into());
         assert_eq!(render("ar", "محطة {stop}.", &v, &t).unwrap(), [piece("ar", "محطة المحطة.")]);
         assert_eq!(render("en", "Closed: {diversion}.", &Values::default(), &t), None);
+    }
+
+    #[test]
+    fn a_graph_plays_the_way_its_conditions_go() {
+        let node = |id: &str, kind: &str, text: &str| Node {
+            id: id.into(),
+            kind: kind.into(),
+            part: Part { text: text.into(), ..Default::default() },
+            cond: Cond { kind: "diversion".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let link = |from: &str, out: &str, to: &str| Link { from: from.into(), out: out.into(), to: to.into() };
+        // start -> a -> diverted? yes: b -> c, no: c -> (back to a: a loop, cut)
+        let rule = Rule {
+            graph: Some(Graph {
+                nodes: vec![node("a", "say", "A"), node("q", "condition", ""), node("b", "say", "B"), node("c", "say", "C")],
+                links: vec![link("start", "next", "a"), link("a", "next", "q"), link("q", "yes", "b"), link("q", "no", "c"), link("b", "next", "c"), link("c", "next", "a")],
+            }),
+            ..Default::default()
+        };
+        let played = |diverted| {
+            let v = Values { diverted, ..Default::default() };
+            rule.steps().into_iter().filter(|(_, c)| c.iter().all(|c| v.holds(c))).map(|(p, _)| p.text).collect::<String>()
+        };
+        assert_eq!((played(true), played(false)), ("ABC".into(), "AC".into()));
     }
 
     #[test]

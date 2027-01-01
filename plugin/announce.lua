@@ -70,10 +70,11 @@ end
 -- what the rule asks for at stop `number`, its id
 local function request(rule, number, d)
   local after = trip.names[following(number)]
-  local item = { rule = rule.id, stop = trip.names[number], next = trip.names[number], line = trip.line, to = trip.names[trip.last] }
+  local item = { rule = rule.id, stop = trip.names[number], next = trip.names[number], line = trip.line, to = trip.names[trip.last],
+    first = number == trip.first, last = number == trip.last }
   if rule.trigger == "arrive" or rule.trigger == "trip_start" or rule.trigger:find("^doors") then item.next = after end
   if rule.time then item.minutes = minutes(d) end
-  local id = table.concat({ item.rule, item.stop, item.next, item.line, item.to, tostring(item.minutes) }, "|")
+  local id = table.concat({ item.rule, item.stop, item.next, item.line, item.to, tostring(item.minutes), tostring(item.first), tostring(item.last) }, "|")
   if not items[id] then
     items[id] = item
     order[#order + 1] = id

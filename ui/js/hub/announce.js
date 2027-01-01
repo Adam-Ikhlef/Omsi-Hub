@@ -5,6 +5,7 @@ import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { call } from '../api.js';
 import { Input, Select } from '../ui.js';
 import { Button, Switch, tr } from './bits.js';
+import { NodeEditor, fromParts } from './announce-nodes.js';
 
 const WHEN = [
   ['trip_start', 'The trip starts'],
@@ -56,7 +57,7 @@ function Languages({ o, run }) {
 }
 
 /** One rule's "when", "only if" and "play". */
-function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove, fail }) {
+function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove, fail, openNodes }) {
   const set = (more) => change({ ...rule, ...more });
   const part = (i, more) => set({ parts: rule.parts.map((p, k) => (k === i ? { ...p, ...more } : p)) });
   const move = (i, by) => {
@@ -82,6 +83,16 @@ function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove
       <${Input} raw value=${rule.map} placeholder="any map" style="width:140px" onInput=${(map) => set({ map })} />
     </div>
     <${Switch} checked=${rule.diversion} label="Only when the line has a diversion (company mode)" onChange=${(diversion) => set({ diversion })} />
+    ${rule.graph
+      ? html`<div style=${row}>
+          <span class="muted small">This announcement is drawn as nodes.</span>
+          <${Button} icon="edit" label="Open node editor" onClick=${openNodes} />
+          <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule, map }).catch(fail)} />
+          <${Button} icon="delete" label="Back to the simple list" onClick=${() => set({ graph: null })} />
+          ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
+        </div>`
+      : html`<div>
+    <div style=${row}><${Button} icon="edit" label="Edit as nodes" onClick=${() => { set({ graph: fromParts(rule.parts) }); openNodes(); }} /></div>
     <p style="margin:8px 0 2px">Play, in this order</p>
     ${rule.parts.map(
       (p, i) => html`<div style=${row}>
@@ -101,6 +112,7 @@ function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove
         <${Button} icon="expand_less" label="Up" onClick=${() => move(i, -1)} />
         <${Button} icon="expand_more" label="Down" onClick=${() => move(i, 1)} />
         <${Button} icon="delete" label="Remove" onClick=${() => set({ parts: rule.parts.filter((_, k) => k !== i) })} />
+        <${Switch} checked=${!!p.only_diversion} label="Only with a diversion" onChange=${(only_diversion) => part(i, { only_diversion })} />
       </div>`,
     )}
     <div style=${row}>
@@ -108,6 +120,7 @@ function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove
       <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule, map }).catch(fail)} />
       ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
     </div>
+    </div>`}
   </div>`;
 }
 
@@ -119,6 +132,7 @@ function Options({ busy }) {
   const [typed, setTyped] = useState({});
   const [lang, setLang] = useState('en');
   const [open, setOpen] = useState(null);
+  const [drawing, setDrawing] = useState(null);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState('');
   const fail = (e) => setError(e.message || String(e));
@@ -176,9 +190,14 @@ function Options({ busy }) {
         ${open === rule.id &&
         html`<${Rule} rule=${rule} sounds=${o.sounds} voices=${o.voices} translations=${o.translations} map=${o.map} builtIn=${BUILT_IN.includes(rule.id)} fail=${fail}
           change=${(next) => edit(rules.map((r) => (r.id === rule.id ? next : r)))}
-          remove=${() => edit(rules.filter((r) => r.id !== rule.id))} />`}
+          remove=${() => edit(rules.filter((r) => r.id !== rule.id))} openNodes=${() => setDrawing(rule.id)} />`}
       </div>`,
     )}
+    ${rules.some((r) => r.id === drawing && r.graph) &&
+    html`<${NodeEditor} rule=${rules.find((r) => r.id === drawing)} voices=${o.voices} sounds=${o.sounds} translations=${o.translations} when=${WHEN} where=${WHERE}
+      change=${(next) => edit(rules.map((r) => (r.id === drawing ? next : r)))} changed=${changed}
+      save=${() => run('addon_announce_rules', { rules, map: o.map })}
+      preview=${(rule) => call('addon_announce_try', { rule, map: o.map }).catch(fail)} error=${error} close=${() => setDrawing(null)} />`}
     <div style=${row}>
       <${Button} icon="add" label="Add announcement" onClick=${addRule} />
       <${Button} icon="check" label=${changed ? 'Save announcements' : 'Saved'} disabled=${!changed} onClick=${() => run('addon_announce_rules', { rules, map: o.map })} />

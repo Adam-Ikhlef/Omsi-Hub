@@ -116,7 +116,17 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
         }
         "addon_announce_try" => {
             let rule: Rule = serde_json::from_value(args.get("rule").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
-            let sample = Values { stop: "Central Station".into(), next: "Town Hall".into(), line: "12".into(), to: "Airport".into(), minutes: Some(8), diversion: vec!["Market Square".into()] };
+            let sample = Values {
+                stop: "Central Station".into(),
+                next: "Town Hall".into(),
+                line: "12".into(),
+                to: "Airport".into(),
+                minutes: Some(8),
+                diversion: vec!["Market Square".into()],
+                diverted: true,
+                first: false,
+                last: false,
+            };
             let map = args.get("map").and_then(Value::as_str).unwrap_or("");
             let tongues = if map.is_empty() { MapStops::default().tongues() } else { map_stops(map).tongues() };
             let segments = segments(&rule, &sample, &tongues).ok_or("This rule has nothing to say.")?;
@@ -348,7 +358,10 @@ fn segments(rule: &Rule, values: &Values, tongues: &Tongues) -> Option<Vec<Segme
     let mut out = Vec::new();
     let mut languages = vec![tongues.main.as_str()];
     languages.extend(tongues.others.iter().map(|o| o.lang.as_str()));
-    for Part { kind, text, seconds, texts } in &rule.parts {
+    for (Part { kind, text, seconds, texts, .. }, conds) in &rule.steps() {
+        if !conds.iter().all(|c| values.holds(c)) {
+            continue;
+        }
         match kind.as_str() {
             "chime" => out.push(Segment::Chime),
             "pause" => out.push(Segment::Pause(*seconds)),
@@ -364,7 +377,9 @@ fn segments(rule: &Rule, values: &Values, tongues: &Tongues) -> Option<Vec<Segme
                 // (the player's words, else the built-in translation)
                 let words = |lang: &str| {
                     let mine = if lang == "en" { Some(text.as_str()) } else { texts.get(lang).map(String::as_str) };
-                    mine.filter(|t| !t.trim().is_empty()).or_else(|| translation(&rule.id, lang))
+                    // (a translation stands for its own sentence only, not for one added to the rule)
+                    let built = built_in(&Settings::default()).iter().find(|b| b.id == rule.id).is_some_and(|b| b.parts.iter().any(|p| p.kind == "say" && p.text == *text));
+                    mine.filter(|t| !t.trim().is_empty()).or_else(|| translation(&rule.id, lang).filter(|_| built))
                 };
                 let mut said: Vec<(&str, &str)> = languages.iter().filter(|l| has_voice(l)).filter_map(|l| Some((*l, words(l)?))).collect();
                 // (nothing in the map's languages: the English sentence)
@@ -437,6 +452,27 @@ fn length(path: &Path) -> f64 {
 /// How long Piper may take for one clip before it is stopped (a slow PC, a first start).
 const PIPER_TIME: Duration = Duration::from_secs(90);
 
+/// A voice's settings without the sounds written with two letters or more ("aɪ"): newer voice
+/// files list them, and this Piper refuses the whole voice for one of them. It speaks letter by
+/// letter, so it never asks for them. None: nothing to take out.
+fn without_pairs(text: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text).ok()?;
+    let map = v.get_mut("phoneme_id_map")?.as_object_mut()?;
+    let before = map.len();
+    map.retain(|sound, _| sound.chars().count() == 1);
+    (map.len() < before).then(|| v.to_string())
+}
+
+/// The settings file Piper is given for a voice: its own, or a cleaned copy beside it.
+fn config(lang: &str) -> Result<PathBuf, String> {
+    let own = home().join(format!("{}.onnx.json", voice(lang).0));
+    let text = std::fs::read_to_string(&own).map_err(|e| format!("{}: {e}", own.display()))?;
+    let Some(clean) = without_pairs(&text) else { return Ok(own) };
+    let copy = home().join(format!("{}.fixed.json", voice(lang).0));
+    publish(&copy, &clean)?;
+    Ok(copy)
+}
+
 fn speak(lang: &str, text: &str, to: &Path) -> Result<(), String> {
     let part = to.with_extension("part");
     let _ = std::fs::remove_file(&part);
@@ -444,7 +480,7 @@ fn speak(lang: &str, text: &str, to: &Path) -> Result<(), String> {
     let said = home().join("piper.log");
     let errors = std::fs::File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?;
     let mut cmd = Command::new(piper());
-    cmd.arg("--model").arg(model(lang)).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors);
+    cmd.arg("--model").arg(model(lang)).arg("--config").arg(config(lang)?).arg("--output_file").arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -514,6 +550,8 @@ struct Wanted {
     line: String,
     to: String,
     minutes: Option<i64>,
+    first: bool,
+    last: bool,
 }
 
 /// What the plugin asks for, in its order (those with a time first: they are waited for). A new
@@ -594,7 +632,7 @@ fn serve(plugin_dir: &Path) {
     let told: Vec<Value> = rules
         .iter()
         .filter(|r| r.on && map.contains(&r.map.trim().to_lowercase()))
-        .map(|r| json!({ "id": r.id, "trigger": r.trigger, "distance": r.distance, "line": r.line.trim(), "stop": r.stop.trim(), "at": r.at, "diversion": r.diversion, "key": r.key.trim(), "time": r.parts.iter().any(|p| p.text.contains("{timeleftterminus}")) }))
+        .map(|r| json!({ "id": r.id, "trigger": r.trigger, "distance": r.distance, "line": r.line.trim(), "stop": r.stop.trim(), "at": r.at, "diversion": r.diversion, "key": r.key.trim(), "time": r.steps().iter().any(|(p, _)| p.text.contains("{timeleftterminus}") || p.texts.values().any(|t| t.contains("{timeleftterminus}"))) }))
         .collect();
     let lines: Vec<&String> = diverted.keys().collect();
     let _ = publish(&data.join("announce_rules.json"), &json!({ "rules": told, "diverted": lines }).to_string());
@@ -608,7 +646,17 @@ fn serve(plugin_dir: &Path) {
     for w in names.iter().filter(|_| ready) {
         let Some(rule) = rules.iter().find(|r| r.on && r.id == w.rule) else { continue };
         let closed = diverted.get(&w.line.trim().to_lowercase()).cloned().unwrap_or_default();
-        let values = Values { stop: w.stop.clone(), next: w.next.clone(), line: w.line.clone(), to: w.to.clone(), minutes: w.minutes, diversion: closed };
+        let values = Values {
+            stop: w.stop.clone(),
+            next: w.next.clone(),
+            line: w.line.clone(),
+            to: w.to.clone(),
+            minutes: w.minutes,
+            diversion: closed,
+            diverted: diverted.contains_key(&w.line.trim().to_lowercase()),
+            first: w.first,
+            last: w.last,
+        };
         let Some(parts) = segments(rule, &values, &tongues) else {
             files.insert(w.id.clone(), json!({ "skip": true }));
             continue;
@@ -652,6 +700,15 @@ mod tests {
         assert_eq!((w[0].id.as_str(), w[0].minutes, w[1].rule.as_str()), ("b", Some(4), "here"));
         assert!(std::fs::read_to_string(dir.join("data").join(LOG)).unwrap().contains("request read: 2 announcements"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_letter_sounds_are_taken_out() {
+        let fixed = without_pairs(r#"{"audio":{"sample_rate":22050},"phoneme_id_map":{"a":[1],"aɪ":[161],"ː":[2]}}"#).unwrap();
+        let v: Value = serde_json::from_str(&fixed).unwrap();
+        assert_eq!(v["phoneme_id_map"], json!({ "a": [1], "ː": [2] }));
+        assert_eq!(v["audio"]["sample_rate"], 22050);
+        assert_eq!(without_pairs(r#"{"phoneme_id_map":{"a":[1]}}"#), None);
     }
 
     #[test]
