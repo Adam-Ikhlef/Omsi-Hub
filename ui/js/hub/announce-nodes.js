@@ -56,6 +56,11 @@ const wire = ([a, b], [c, d]) => {
 export function NodeEditor({ rule, voices, sounds, translations, when, where, change, changed, save, preview, error, close }) {
   const [pan, setPan] = useState([0, 0]);
   const [drag, setDrag] = useState(null);
+  const [said, setSaid] = useState('');
+  const tryIt = () => {
+    setSaid('Making…');
+    preview(rule).then((a) => setSaid(a.said)).catch((e) => setSaid(e.message || String(e)));
+  };
   const graph = rule.graph;
   const start = { id: 'start', x: 20, y: 60 };
   const find = (id) => (id === 'start' ? start : graph.nodes.find((n) => n.id === id));
@@ -144,11 +149,11 @@ export function NodeEditor({ rule, voices, sounds, translations, when, where, ch
       <b style="margin-right:8px">${rule.name}</b>
       ${Object.entries(KINDS).map(([kind, label]) => html`<${Button} icon="add" label=${label} onClick=${() => add(kind)} />`)}
       <span style="flex:1"></span>
-      <${Button} icon="volume_up" label="Try it" onClick=${() => preview(rule)} />
+      <${Button} icon="volume_up" label="Try it" onClick=${tryIt} />
       <${Button} icon="check" label=${changed ? 'Save' : 'Saved'} disabled=${!changed} onClick=${save} />
       <${Button} icon="close" label="Close" onClick=${close} />
     </div>
-    <div class="small" style="padding:4px 14px;opacity:.75">Drag from a dot on the right to a node to connect. Click a wire to cut it. Drag a title to move, or the background to pan.${error ? ` — ${error}` : ''}</div>
+    <div class="small" style="padding:4px 14px;opacity:.75">Drag from a dot on the right to a node to connect. Click a wire to cut it. Drag a title to move, or the background to pan.${error ? ` — ${error}` : ''}${said ? ` — ${said}` : ''}</div>
     <div style=${`flex:1;position:relative;overflow:hidden;touch-action:none;background-image:radial-gradient(#27304a 1px,transparent 1px);background-size:24px 24px;background-position:${pan[0]}px ${pan[1]}px`}
       onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
       <div style=${`position:absolute;left:${pan[0]}px;top:${pan[1]}px`}>

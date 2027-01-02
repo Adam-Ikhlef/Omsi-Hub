@@ -127,11 +127,22 @@ pub fn call(cmd: &str, args: &Value) -> Answer {
                 first: false,
                 last: false,
             };
-            let map = args.get("map").and_then(Value::as_str).unwrap_or("");
-            let tongues = if map.is_empty() { MapStops::default().tongues() } else { map_stops(map).tongues() };
+            // (every language with a sentence, whatever the map is set to; the sample names are
+            // English, so the English voice says them)
+            let others = LANGUAGES.iter().filter(|l| **l != "en").map(|l| Other { lang: (*l).to_string(), translated: false }).collect();
+            let tongues = Tongues { main: "en".into(), others, names: BTreeMap::new() };
             let segments = segments(&rule, &sample, &tongues).ok_or("This rule has nothing to say.")?;
+            let missing = missing_voices(&rule, &sample);
             play(&segments)?;
-            return Ok(json!({ "ok": true }));
+            let mut spoken: Vec<&str> = VOICES.iter().filter(|v| segments.iter().any(|s| matches!(s, Segment::Say(l, _) if l == v.0))).map(|v| v.1).collect();
+            if spoken.is_empty() {
+                spoken.push("sounds only, no sentence");
+            }
+            let mut said = format!("Played: {}.", spoken.join(", "));
+            if !missing.is_empty() {
+                said = format!("{said} Left out, voice not downloaded: {}.", missing.join(", "));
+            }
+            return Ok(json!({ "said": said }));
         }
         "addon_announce_folder" => {
             sounds();
@@ -260,7 +271,8 @@ fn options(map: &str) -> Value {
     let mut maps: Vec<String> =
         std::fs::read_dir(home().join("maps")).into_iter().flatten().flatten().filter_map(|e| serde_json::from_slice::<MapStops>(&std::fs::read(e.path()).ok()?).ok()).map(|m| m.map).collect();
     maps.sort();
-    let map = maps.iter().find(|m| *m == map).or_else(|| maps.iter().find(|m| **m == state().map)).or_else(|| maps.first()).cloned().unwrap_or_default();
+    // (any installed map can be asked for, driven or not)
+    let map = if map.is_empty() { maps.iter().find(|m| **m == state().map).or_else(|| maps.first()).cloned().unwrap_or_default() } else { map.to_string() };
     let m = map_stops(&map);
     let stops: Vec<Value> = m.stops.iter().map(|n| json!({ "name": n, "auto": clean(n) })).collect();
     let t = m.tongues();
@@ -399,6 +411,18 @@ fn segments(rule: &Rule, values: &Values, tongues: &Tongues) -> Option<Vec<Segme
     (!out.is_empty()).then_some(out)
 }
 
+/// The languages a rule has a sentence typed in (or built in) with no voice to say it.
+fn missing_voices(rule: &Rule, values: &Values) -> Vec<&'static str> {
+    let steps = rule.steps();
+    let typed = |lang: &str| {
+        steps.iter().filter(|(p, conds)| p.kind == "say" && conds.iter().all(|c| values.holds(c))).any(|(p, _)| {
+            let mine = if lang == "en" { Some(&p.text) } else { p.texts.get(lang) };
+            mine.is_some_and(|t| !t.trim().is_empty())
+        })
+    };
+    VOICES.iter().filter(|v| !has_voice(v.0) && typed(v.0)).map(|v| v.1).collect()
+}
+
 /// The clip's file, the same for the same sounds and voices.
 fn clip(segments: &[Segment]) -> String {
     let sum = Sha256::digest(format!("{segments:?}").as_bytes());
@@ -417,6 +441,12 @@ fn speech(lang: &str, text: &str) -> Result<Vec<u8>, String> {
     }
     let wav = std::fs::read(&file).map_err(|e| e.to_string())?;
     let samples = decode_wav(&wav, RATE).ok_or("Piper made a file that cannot be read")?;
+    // (a voice that cannot read the words can answer with nothing: said, and not kept)
+    if !samples.chunks_exact(2).any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 300) {
+        let _ = std::fs::remove_file(&file);
+        let name = VOICES.iter().find(|v| v.0 == lang).map_or(lang, |v| v.1);
+        return Err(format!("The {name} voice made no sound for: {text}"));
+    }
     Ok(trim_quiet(&samples, RATE).to_vec())
 }
 
@@ -588,8 +618,13 @@ fn wanted(plugin_dir: &Path, data: &Path) -> Vec<Wanted> {
             let before = map_stops(&map);
             let mut m = before.clone();
             m.stops.extend(n.iter().flat_map(|w| [&w.stop, &w.next, &w.to]).filter(|s| !s.is_empty()).cloned());
-            if !map.is_empty() && m != before {
-                let _ = keep_map(&m);
+            if map.is_empty() {
+                note(plugin_dir, "the drive names no map: its stops are not listed");
+            } else if m != before {
+                match keep_map(&m) {
+                    Ok(()) => note(plugin_dir, &format!("{} stops listed for {map}", m.stops.len())),
+                    Err(e) => note(plugin_dir, &format!("stops not listed: {e}")),
+                }
             }
         }
     }

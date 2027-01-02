@@ -3,6 +3,7 @@
 
 import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { call } from '../api.js';
+import { S } from '../store.js';
 import { Input, Select } from '../ui.js';
 import { Button, Switch, tr } from './bits.js';
 import { NodeEditor, fromParts } from './announce-nodes.js';
@@ -32,12 +33,12 @@ const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0
 const grow = 'flex:1;min-width:200px';
 
 /** A map's main language, and the others announced after it. */
-function Languages({ o, run }) {
+function Languages({ o, maps, run }) {
   const save = (main, others) => run('addon_announce_map', { map: o.map, main, others }, true);
   return html`<div>
     <div style=${row}>
       <span>Map</span>
-      <${Select} raw value=${o.map} options=${o.maps.map((m) => [m, m.split(/[\\/]/).slice(-2, -1)[0] || m])} onChange=${(map) => run('addon_announce_options', { map }, true)} />
+      <${Select} raw value=${o.map} placeholder="Choose a map" options=${maps} onChange=${(map) => run('addon_announce_options', { map }, true)} />
       <span>Main language</span>
       <${Select} raw value=${o.main} options=${o.voices.map((v) => [v.lang, v.label])} onChange=${(main) => save(main, o.others.filter((x) => x.lang !== main))} />
     </div>
@@ -59,6 +60,11 @@ function Languages({ o, run }) {
 /** One rule's "when", "only if" and "play". */
 function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove, fail, openNodes }) {
   const set = (more) => change({ ...rule, ...more });
+  const [said, setSaid] = useState('');
+  const tryIt = (r) => {
+    setSaid('Making…');
+    return call('addon_announce_try', { rule: r, map }).then((a) => setSaid(a.said)).catch((e) => setSaid(e.message || String(e)));
+  };
   const part = (i, more) => set({ parts: rule.parts.map((p, k) => (k === i ? { ...p, ...more } : p)) });
   const move = (i, by) => {
     const parts = [...rule.parts];
@@ -87,7 +93,7 @@ function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove
       ? html`<div style=${row}>
           <span class="muted small">This announcement is drawn as nodes.</span>
           <${Button} icon="edit" label="Open node editor" onClick=${openNodes} />
-          <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule, map }).catch(fail)} />
+          <${Button} icon="volume_up" label="Try it" onClick=${() => tryIt(rule)} />
           <${Button} icon="delete" label="Back to the simple list" onClick=${() => set({ graph: null })} />
           ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
         </div>`
@@ -117,10 +123,11 @@ function Rule({ rule, sounds, voices, translations, map, builtIn, change, remove
     )}
     <div style=${row}>
       ${PLAY.map(([kind, label]) => html`<${Button} icon="add" label=${label} onClick=${() => add(kind)} />`)}
-      <${Button} icon="volume_up" label="Try it" onClick=${() => call('addon_announce_try', { rule, map }).catch(fail)} />
+      <${Button} icon="volume_up" label="Try it" onClick=${() => tryIt(rule)} />
       ${!builtIn && html`<${Button} icon="delete" label="Delete rule" onClick=${remove} />`}
     </div>
     </div>`}
+    ${said && html`<p class="small" style="margin:4px 0">${said}</p>`}
   </div>`;
 }
 
@@ -131,6 +138,7 @@ function Options({ busy }) {
   const [rules, setRules] = useState([]);
   const [typed, setTyped] = useState({});
   const [lang, setLang] = useState('en');
+  const [installedMaps, setInstalledMaps] = useState([]);
   const [open, setOpen] = useState(null);
   const [drawing, setDrawing] = useState(null);
   const [changed, setChanged] = useState(false);
@@ -151,6 +159,14 @@ function Options({ busy }) {
   useEffect(() => {
     if (!busy) run('addon_announce_options', { map: o?.map || '' }, !!o);
   }, [busy]);
+  // (every installed map, as company and shift mode list them)
+  useEffect(() => {
+    call('hub_maps').then((all) => {
+      setInstalledMaps(all);
+      const chosen = S.choice?.map;
+      if (chosen && all.some((m) => m.file === chosen)) run('addon_announce_options', { map: chosen }, true);
+    }).catch(fail);
+  }, []);
   if (!o) return html`<p class="small bad">${error}</p>`;
   const edit = (next) => {
     setRules(next);
@@ -197,7 +213,7 @@ function Options({ busy }) {
     html`<${NodeEditor} rule=${rules.find((r) => r.id === drawing)} voices=${o.voices} sounds=${o.sounds} translations=${o.translations} when=${WHEN} where=${WHERE}
       change=${(next) => edit(rules.map((r) => (r.id === drawing ? next : r)))} changed=${changed}
       save=${() => run('addon_announce_rules', { rules, map: o.map })}
-      preview=${(rule) => call('addon_announce_try', { rule, map: o.map }).catch(fail)} error=${error} close=${() => setDrawing(null)} />`}
+      preview=${(rule) => call('addon_announce_try', { rule, map: o.map })} error=${error} close=${() => setDrawing(null)} />`}
     <div style=${row}>
       <${Button} icon="add" label="Add announcement" onClick=${addRule} />
       <${Button} icon="check" label=${changed ? 'Save announcements' : 'Saved'} disabled=${!changed} onClick=${() => run('addon_announce_rules', { rules, map: o.map })} />
@@ -210,9 +226,10 @@ function Options({ busy }) {
       <${Button} icon="refresh" label="Refresh sounds" onClick=${() => run('addon_announce_options', { map: o.map }, true)} />
     </div>
     <p style="margin:12px 0 2px"><b>Languages and stop names</b></p>
-    ${o.maps.length === 0
-      ? html`<p class="muted small" style="margin:0">Drive a duty first: its map and stops are listed here.</p>`
-      : html`<${Languages} o=${o} run=${run} />
+    ${installedMaps.length === 0
+      ? html`<p class="muted small" style="margin:0">No maps found.</p>`
+      : html`<${Languages} o=${o} maps=${installedMaps.map((m) => [m.file, m.friendly || m.name])} run=${run} />
+          ${o.stops.length === 0 && html`<p class="muted small" style="margin:4px 0">Drive a duty on this map to list its stops here.</p>`}
           <div style=${row}>
             <span>Stop names in</span>
             <${Select} raw value=${shown} options=${named.map((l) => [l, labelOf(l)])} onChange=${(l) => { setLang(l); setTyped({}); }} />
