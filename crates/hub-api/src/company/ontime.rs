@@ -287,7 +287,8 @@ pub fn brief(s: &Session, live: &Live, model: &mut Option<((String, u32, u64, u6
     out["connections"] = json!(connections);
     // the day's diversions and roadworks on the line, and the closed stop ahead
     let list = ot::disruptions(c, &date, &line.name);
-    let closed = ot::closed_of(&list);
+    // (stops picked by id are out of the trips themselves)
+    let closed = ot::closed_of(&list.iter().filter(|d| !d.by_id).cloned().collect::<Vec<_>>());
     let via: Vec<&str> = list.iter().map(|d| d.via.trim()).filter(|v| !v.is_empty()).collect();
     let plain: Vec<Call> = calls.iter().map(|x| x.1.clone()).collect();
     if let Some(k) = ot::closed_ahead(&plain, next, &closed) {

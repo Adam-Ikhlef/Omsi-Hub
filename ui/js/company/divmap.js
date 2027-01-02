@@ -13,10 +13,10 @@ const path = (p) => {
 };
 
 /** The lines calling at any of the stops named, each with the ways it does. */
-export function affected(map, closed) {
+export function affected(map, ids) {
   const ways = new Map();
   for (const stop of map.stops) {
-    if (!closed.includes(stop.name)) continue;
+    if (!ids.includes(stop.id)) continue;
     for (const [line, to] of stop.calls) {
       if (!ways.has(line)) ways.set(line, new Set());
       ways.get(line).add(to);
@@ -25,10 +25,13 @@ export function affected(map, closed) {
   return map.lines.filter((l) => ways.has(l.name)).map((l) => ({ ...l, towards: [...ways.get(l.name)] }));
 }
 
-export function DiversionMap({ closed, done, cancel }) {
+export function DiversionMap({ value, done, cancel }) {
   const [map, setMap] = useState(null);
   const [error, setError] = useState('');
-  const [picked, setPicked] = useState(closed);
+  const [picked, setPicked] = useState(value.closed_ids);
+  const [swaps, setSwaps] = useState(value.replacements);
+  // the replacement being picked: { closed, line }
+  const [choosing, setChoosing] = useState(null);
   const [view, setView] = useState(null);
   const [drag, setDrag] = useState(null);
   const [over, setOver] = useState('');
@@ -56,7 +59,26 @@ export function DiversionMap({ closed, done, cancel }) {
   const roads = useMemo(() => (map ? map.roads.map((r) => path(r.p)).join('') : ''), [map]);
   const lines = map ? affected(map, picked) : [];
   const hit = new Set(lines.map((l) => l.name));
-  const toggle = (name) => setPicked(picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name]);
+  const stopOf = (id) => map.stops.find((s) => s.id === id);
+  const drop = (closed, line) => swaps.filter((r) => !(r.closed === closed && r.line === line));
+  const choose = (closed, line, stop, name) => {
+    setSwaps([...drop(closed, line), { closed, line, stop, name }]);
+    setChoosing(null);
+  };
+  const click = (id) => {
+    if (choosing) {
+      if (!picked.includes(id)) choose(choosing.closed, choosing.line, id, stopOf(id).name);
+      return;
+    }
+    if (picked.includes(id)) {
+      setPicked(picked.filter((n) => n !== id));
+      setSwaps(swaps.filter((r) => r.closed !== id));
+    } else setPicked([...picked, id]);
+  };
+  const result = () => {
+    const names = [...new Set(picked.map((id) => stopOf(id)?.name).filter(Boolean))];
+    return { closed: names, closed_ids: picked, replacements: swaps, lines: lines.map((l) => l.name) };
+  };
   // map units in one screen pixel
   const unit = (svg) => Math.max(view[2] / svg.clientWidth, view[3] / svg.clientHeight);
   const zoom = (factor, e) => {
@@ -70,10 +92,10 @@ export function DiversionMap({ closed, done, cancel }) {
   const button = 'padding:7px 14px;border-radius:8px;border:1px solid #3a4565;background:#1b2133;color:#e8ecf6;cursor:pointer';
   return html`<div style="position:fixed;inset:0;z-index:1000;background:#0b0f1a;color:#e8ecf6;display:flex;flex-direction:column">
     <div style="display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid #2a3350">
-      <b>Pick the stops to close</b>
+      <b>${choosing ? `Click the replacement for ${stopOf(choosing.closed)?.name}` : 'Pick the stops to close'}</b>
       <span style="opacity:.75">Click a stop. Drag to move, scroll to zoom.</span>
       <span style="flex:1">${over}</span>
-      <button type="button" style=${button} onClick=${() => done(picked, lines)}>Use these stops</button>
+      <button type="button" style=${button} onClick=${() => done(result(), lines)}>Use these stops</button>
       <button type="button" style=${button} onClick=${cancel}>Cancel</button>
     </div>
     ${!map
@@ -92,21 +114,39 @@ export function DiversionMap({ closed, done, cancel }) {
             }}
             onPointerUp=${(e) => {
               const stop = e.target.closest('[data-stop]')?.dataset.stop;
-              if (drag && !drag.moved && stop) toggle(stop);
+              if (drag && !drag.moved && stop) click(Number(stop));
               setDrag(null);
             }}
             onPointerLeave=${() => setDrag(null)}>
             <path d=${roads} fill="none" stroke="#2c3654" stroke-width="2" vector-effect="non-scaling-stroke" />
             ${map.routes.map((r) => html`<path d=${path(r.p)} fill="none" stroke=${hit.has(r.line) ? '#ffae42' : '#4a6fb5'} stroke-width=${hit.has(r.line) ? 3.5 : 2} vector-effect="non-scaling-stroke" />`)}
             ${map.stops.map((s) => {
-              const on = picked.includes(s.name);
-              return html`<circle data-stop=${s.name} cx=${s.x} cy=${-s.y} r=${view[2] / (on ? 130 : 190)} fill=${on ? '#ff5c5c' : '#e8ecf6'} stroke="#0b0f1a" stroke-width="1.5" vector-effect="non-scaling-stroke" style="cursor:pointer"
+              const on = picked.includes(s.id);
+              const instead = swaps.some((r) => r.stop === s.id);
+              return html`<circle data-stop=${s.id} cx=${s.x} cy=${-s.y} r=${view[2] / (on ? 130 : 190)} fill=${on ? '#ff5c5c' : instead ? '#7ddc9a' : '#e8ecf6'} stroke="#0b0f1a" stroke-width="1.5" vector-effect="non-scaling-stroke" style="cursor:pointer"
                 onPointerEnter=${() => setOver(s.name)}><title>${s.name}</title></circle>`;
             })}
           </svg>
-          <div style="width:280px;overflow-y:auto;padding:12px;border-left:1px solid #2a3350">
+          <div style="width:320px;overflow-y:auto;padding:12px;border-left:1px solid #2a3350">
             <b>Closed stops (${picked.length})</b>
-            ${picked.map((n) => html`<div style="display:flex;gap:6px;margin:4px 0"><span style="flex:1">${n}</span><button type="button" style="background:none;border:0;color:inherit;cursor:pointer" title="Open it again" onClick=${() => toggle(n)}>✕</button></div>`)}
+            ${picked.map((id) => {
+              const all = swaps.find((r) => r.closed === id && r.line === '');
+              return html`<div style="margin:8px 0;border-top:1px solid #2a3350;padding-top:6px">
+                <div style="display:flex;gap:6px"><span style="flex:1">${stopOf(id)?.name}</span><button type="button" style="background:none;border:0;color:inherit;cursor:pointer" title="Open it again" onClick=${() => click(id)}>✕</button></div>
+                <div style="font-size:12px;margin-top:4px">All lines: ${all ? all.name : 'no replacement'}</div>
+                <button type="button" style=${button} onClick=${() => setChoosing({ closed: id, line: '' })}>Pick replacement</button>
+                ${all && html`<button type="button" style=${button} onClick=${() => setSwaps(drop(id, ''))}>None</button>`}
+                ${affected(map, [id]).map((l) => {
+                  const own = swaps.find((r) => r.closed === id && r.line === l.name);
+                  return html`<div style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:4px">
+                    <span style="flex:1">Line ${l.number}: ${own ? own.name || 'no replacement' : 'as all lines'}</span>
+                    <button type="button" style=${button} onClick=${() => setChoosing({ closed: id, line: l.name })}>Pick</button>
+                    <button type="button" style=${button} title="No replacement for this line" onClick=${() => setSwaps([...drop(id, l.name), { closed: id, line: l.name, stop: 0, name: '' }])}>None</button>
+                    ${own && html`<button type="button" style=${button} title="Same as all lines" onClick=${() => setSwaps(drop(id, l.name))}>↺</button>`}
+                  </div>`;
+                })}
+              </div>`;
+            })}
             <div style="margin-top:14px"><b>Affected lines (${lines.length})</b></div>
             ${lines.map((l) => html`<div style="margin:6px 0"><b>${l.number}</b> <span style=${`font-size:12px;opacity:.8;color:${l.ours ? '#7ddc9a' : '#b8c0d8'}`}>${l.ours ? 'yours' : 'not yours'}</span><div style="font-size:12px;opacity:.75">to ${l.towards.join(', ')}</div></div>`)}
           </div>

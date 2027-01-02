@@ -95,7 +95,7 @@ fn cloud_closed(_id: &str) {}
 
 /// The company's pages, as the game-drawn launcher numbers them (`company::TABS`): the
 /// `OMSI_LAUNCHER_PAGE` it reads is "bus company:<number>".
-pub const TABS: [&str; 19] = [
+pub const TABS: [&str; 20] = [
     "Overview",
     "Fleet",
     "Staff",
@@ -115,7 +115,10 @@ pub const TABS: [&str; 19] = [
     "Reputation",
     "Sandbox",
     "Multiplayer",
+    "Diversions",
 ];
+/// The diversions and roadworks, entered and managed.
+pub const DIVERSIONS_TAB: usize = 19;
 pub const DEPOT_TAB: usize = 7;
 pub const CONCESSIONS_TAB: usize = 8;
 pub const MAP_TAB: usize = 9;
@@ -136,7 +139,7 @@ pub const TOGETHER_TAB: usize = 18;
 /// The company's start screen (no page of `TABS`).
 pub const HOME_TAB: usize = 100;
 /// The pages' icons, in the order of `TABS`.
-pub const ICONS: [&str; 19] = [
+pub const ICONS: [&str; 20] = [
     "signal_cellular_alt",
     "directions_bus",
     "groups",
@@ -156,13 +159,14 @@ pub const ICONS: [&str; 19] = [
     "star",
     "sports_esports",
     "wifi_tethering",
+    "alt_route",
 ];
 /// The pages in the strip under the bar, grouped as the start screen groups them.
 /// (the Multiplayer page and the Sandbox page last, each a group of its own: only a company
 /// shared with friends, a sandbox company shows it)
 pub const RAIL: [&[usize]; 7] = [
     &[0, AGENDA_TAB, INBOX_TAB],
-    &[5, OPS_TAB, 3, MAP_TAB, 1],
+    &[5, OPS_TAB, DIVERSIONS_TAB, 3, MAP_TAB, 1],
     &[2],
     &[4, CONCESSIONS_TAB, CONTRACTS_TAB, REPUTATION_TAB, 6],
     &[DEPOT_TAB, WORKSHOP_TAB, RESEARCH_TAB],
@@ -177,8 +181,8 @@ pub const RAIL_HEADS: [&str; 7] = ["Overview", "Operations", "People", "Business
 /// the research, the workshop and the contracts since phase 3: `company_more.rs`): every page
 /// (`HANDED_OVER` is empty since the game-drawn launcher it opened them in is gone). RosterFlow -
 /// the planning with its add-on on - is handed over by the planning's page itself.
-pub const DRAWN: [usize; 19] =
-    [0, 1, 2, 3, 4, 5, 6, DEPOT_TAB, CONCESSIONS_TAB, MAP_TAB, RESEARCH_TAB, WORKSHOP_TAB, CONTRACTS_TAB, INBOX_TAB, AGENDA_TAB, OPS_TAB, REPUTATION_TAB, SANDBOX_TAB, TOGETHER_TAB];
+pub const DRAWN: [usize; 20] =
+    [0, 1, 2, 3, 4, 5, 6, DEPOT_TAB, CONCESSIONS_TAB, MAP_TAB, RESEARCH_TAB, WORKSHOP_TAB, CONTRACTS_TAB, INBOX_TAB, AGENDA_TAB, OPS_TAB, REPUTATION_TAB, SANDBOX_TAB, TOGETHER_TAB, DIVERSIONS_TAB];
 pub const HANDED_OVER: [usize; 0] = [];
 
 /// The pages a game mode shows, in the strip's order (`company::pages_of`; the Sandbox page is

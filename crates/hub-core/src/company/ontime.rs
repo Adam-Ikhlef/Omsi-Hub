@@ -383,6 +383,17 @@ const KEPT_DAYS: i64 = 7;
 /// A diversion of the company's (the Operations page): from a day to a day, on some of its lines
 /// (none named: all), the stops it closes and the way the buses go round.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Replacement {
+    /// The closed stop's id.
+    pub closed: i64,
+    /// A line's own choice (its timetable name), else "" for every line.
+    pub line: String,
+    /// The stop called at instead (0: none).
+    pub stop: i64,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Diversion {
     pub id: u64,
     /// Its first day and its last ("": the first only).
@@ -394,6 +405,11 @@ pub struct Diversion {
     pub lines: Vec<String>,
     #[serde(default)]
     pub closed: Vec<String>,
+    /// The map's ids of the stops closed (picked on the map: each side of the road its own).
+    #[serde(default)]
+    pub closed_ids: Vec<i64>,
+    #[serde(default)]
+    pub replacements: Vec<Replacement>,
     /// The way round ("via Bahnhofstraße").
     #[serde(default)]
     pub via: String,
@@ -402,6 +418,12 @@ pub struct Diversion {
 }
 
 impl Diversion {
+    /// The stop a line calls at instead of `closed`: its own choice, else the one for all.
+    pub fn replacement(&self, line: &str, closed: i64) -> Option<i64> {
+        let of = |name: &str| self.replacements.iter().find(|r| r.closed == closed && r.line.eq_ignore_ascii_case(name));
+        of(line).or_else(|| of("")).map(|r| r.stop).filter(|s| *s != 0)
+    }
+
     pub fn last(&self) -> &str {
         if self.until.trim().is_empty() {
             &self.from
@@ -449,7 +471,17 @@ pub fn add_diversion(c: &mut Company, d: Diversion) -> Result<u64, &'static str>
     let id = c.ontime.next_id;
     // (its days as the company writes dates: they are compared as words)
     let until = dates::parse(until).map(dates::fmt).unwrap_or_default();
-    c.ontime.diversions.push(Diversion { id, from: dates::fmt(from), until, lines: d.lines, closed, via: d.via.trim().to_string(), note: d.note.trim().to_string() });
+    c.ontime.diversions.push(Diversion {
+        id,
+        from: dates::fmt(from),
+        until,
+        lines: d.lines,
+        closed,
+        closed_ids: d.closed_ids,
+        replacements: d.replacements,
+        via: d.via.trim().to_string(),
+        note: d.note.trim().to_string(),
+    });
     Ok(id)
 }
 
@@ -482,6 +514,8 @@ pub struct Disruption {
     pub closed: Vec<String>,
     pub via: String,
     pub note: String,
+    /// Its stops are taken out of the trips by id (`divert`): nothing is struck through by name.
+    pub by_id: bool,
 }
 
 /// The disruptions of company line `line` on `date`: the company's diversions on it, and the
@@ -492,12 +526,12 @@ pub fn disruptions(c: &Company, date: &str, line: &str) -> Vec<Disruption> {
         .diversions
         .iter()
         .filter(|d| d.on(date) && d.on_line(line))
-        .map(|d| Disruption { id: format!("div-{}", d.id), kind: "diversion".into(), closed: d.closed.clone(), via: d.via.clone(), note: d.note.clone() })
+        .map(|d| Disruption { id: format!("div-{}", d.id), kind: "diversion".into(), closed: d.closed.clone(), via: d.via.clone(), note: d.note.clone(), by_id: !d.closed_ids.is_empty() })
         .collect();
     let numbers: Vec<&str> = c.lines.iter().filter(|l| same(&l.name, line)).flat_map(|l| std::iter::once(l.number.as_str()).chain(l.numbers.iter().map(String::as_str))).collect();
     for e in super::inbox::running(c, date).filter(|e| e.key == "roadworks" || e.key == "diversion") {
         if e.line.as_deref().is_some_and(|n| numbers.iter().any(|x| same(x, n))) {
-            out.push(Disruption { id: format!("event-{}", e.id), kind: e.key.clone(), closed: Vec::new(), via: String::new(), note: String::new() });
+            out.push(Disruption { id: format!("event-{}", e.id), kind: e.key.clone(), closed: Vec::new(), via: String::new(), note: String::new(), by_id: false });
         }
     }
     out

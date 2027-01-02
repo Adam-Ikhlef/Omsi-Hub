@@ -5,7 +5,8 @@
 
 use super::words::{count_text, eur, grouped, n_of, share_tone, short_date, signed, tr, trf};
 use super::{
-    agenda, overview, sandbox, AGENDA_TAB, CONCESSIONS_TAB, CONTRACTS_TAB, DEPOT_TAB, ICONS, INBOX_TAB, MAP_TAB, OPS_TAB, REPUTATION_TAB, RESEARCH_TAB, SANDBOX_TAB, TOGETHER_TAB, WORKSHOP_TAB,
+    agenda, overview, sandbox, AGENDA_TAB, CONCESSIONS_TAB, CONTRACTS_TAB, DEPOT_TAB, DIVERSIONS_TAB, ICONS, INBOX_TAB, MAP_TAB, OPS_TAB, REPUTATION_TAB, RESEARCH_TAB, SANDBOX_TAB, TOGETHER_TAB,
+    WORKSHOP_TAB,
 };
 use hub_core::company::day::Plan;
 use hub_core::company::{self as co, Company, Role};
@@ -180,6 +181,7 @@ pub fn view(s: &mut super::Session) -> Value {
     let ops = Tile::new(tab(OPS_TAB), "Operations", ICONS[OPS_TAB])
         .line(if late > 0 { count_text(late, "1 bus running late", "%{n} buses running late") } else { tr("Every bus on time") }, if late > 0 { "warn" } else { "soft" })
         .line(tr("Service control: bring late buses back on time"), "dim");
+    let diversions = Tile::new(tab(DIVERSIONS_TAB), "Diversions", ICONS[DIVERSIONS_TAB]).line(tr("Diversions and roadworks"), "dim");
     let now = co::clock::now(&c);
     let running = c.lines.iter().filter(|x| co::network::in_service(x, now)).count();
     let mut lines = Tile::new(tab(3), "Lines", ICONS[3]);
@@ -309,7 +311,7 @@ pub fn view(s: &mut super::Session) -> Value {
     }
     let sections: Vec<(&str, Vec<Tile>)> = vec![
         ("At a glance", vec![mark(ov), coming, mark(inbox)]),
-        ("Operations", vec![mark(planning), mark(ops), mark(lines), mark(map), mark(fleet)]),
+        ("Operations", vec![mark(planning), mark(ops), mark(diversions), mark(lines), mark(map), mark(fleet)]),
         ("People", vec![mark(people), hire, training]),
         ("Business", vec![mark(money), concessions, mark(contracts), mark(rep), mark(career)]),
         ("Company", vec![mark(depot), mark(workshop), mark(research), settings].into_iter().chain(together_tile).chain(sandbox_tile).collect()),

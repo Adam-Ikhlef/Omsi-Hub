@@ -62,9 +62,9 @@ pub fn for_drive(s: &mut Session, date: &str, skip: (&str, &str), keep: bool) {
         tours.push(TourPlan { tour, bus, ..Default::default() });
     }
     let _ = keep;
-    match ailist::write(&c, &tours, date, &vfs, &content) {
-        Ok(f) => core::log_to_file(&format!(
-            "company: the company's AI list for the game: {} of its tours on its own buses, {} other bus tours out, {} lines off ({})",
+    match ailist::write(&c, &tours, date, &vfs, &content).and_then(|f| Ok((divert_trips(&c, date, &vfs, &content)?, f))) {
+        Ok((diverted, f)) => core::log_to_file(&format!(
+            "company: the company's AI list for the game: {} of its tours on its own buses, {} other bus tours out, {} lines off, {diverted} trips diverted ({})",
             f.tours,
             f.taken_out,
             f.off.len(),
@@ -75,6 +75,19 @@ pub fn for_drive(s: &mut Session, date: &str, skip: (&str, &str), keep: bool) {
             let _ = ailist::remove_all(&content);
         }
     }
+}
+
+/// The trips under today's diversions, written beside the company's AI list (`co::divert`).
+fn divert_trips(c: &hub_core::company::Company, date: &str, vfs: &hub_omsi::Vfs, content: &std::path::Path) -> Result<usize, String> {
+    let day = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").map_err(|e| format!("date {date}: {e}"))?;
+    let Some(map_dir) = c.map.replace('\\', "/").rsplit_once('/').map(|(d, _)| d.to_string()) else { return Ok(0) };
+    let Some(folder) = ailist::folder_of(content, &c.map) else { return Ok(0) };
+    let copies: Vec<std::path::PathBuf> = vfs.bases().iter().filter_map(|b| hub_omsi::vfs::resolve_in(b, &map_dir)).filter(|d| d.is_dir()).collect();
+    // (the map's own Chrono folders, not the company's just written)
+    let chrono: Vec<_> = hub_omsi::map::active_chrono_dirs_in(&copies, day).into_iter().filter(|x| !x.name.eq_ignore_ascii_case(ailist::FOLDER)).collect();
+    let Some(ttdata) = copies.iter().find_map(|d| hub_omsi::vfs::find_child(d, "TTData")) else { return Ok(0) };
+    let tt = hub_omsi::timetable::Timetable::load_with_chrono(&ttdata, &chrono, &[]);
+    hub_core::company::divert::write(c, &tt, date, &folder)
 }
 
 /// No AI list of a company in the game's folders (the game ended, or a drive of the player's

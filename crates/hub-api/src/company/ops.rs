@@ -796,6 +796,8 @@ pub fn act(s: &mut Session, what: &str, args: &Value) -> Option<Result<Value, St
                     Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
                     None => text("closed").split([',', ';', '\n']).map(str::to_string).collect(),
                 },
+                closed_ids: args.get("closed_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).collect(),
+                replacements: serde_json::from_value(args.get("replacements").cloned().unwrap_or_else(|| json!([]))).unwrap_or_default(),
                 via: text("via"),
                 note: text("note"),
                 ..Default::default()

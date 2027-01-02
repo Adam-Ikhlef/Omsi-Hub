@@ -85,7 +85,7 @@ pub fn tab_need(tab: usize) -> Need {
         DEPOT_TAB | CONCESSIONS_TAB | RESEARCH_TAB | WORKSHOP_TAB | CONTRACTS_TAB => SPEND,
         MAP_TAB => Member,
         INBOX_TAB | SANDBOX_TAB => SETTINGS,
-        OPS_TAB => SERVICE,
+        OPS_TAB | crate::company::DIVERSIONS_TAB => SERVICE,
         _ => Never,
     }
 }

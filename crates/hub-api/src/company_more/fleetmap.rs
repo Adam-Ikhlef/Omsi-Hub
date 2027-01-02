@@ -231,12 +231,12 @@ pub fn diversion_map() -> Answer {
             let places = track.get("stops").and_then(Value::as_array);
             for (stop, place) in trip.stops.iter().zip(places.into_iter().flatten()) {
                 let (Some(x), Some(y)) = (place.get(0).and_then(Value::as_f64), place.get(1).and_then(Value::as_f64)) else { continue };
-                let entry = stops.entry((stop.name.clone(), (x / 5.0).round() as i64, (y / 5.0).round() as i64)).or_insert((x, y, Default::default()));
+                let entry = stops.entry((stop.name.clone(), stop.id, 0)).or_insert((x, y, Default::default()));
                 entry.2.insert((l.name.clone(), trip.terminus.clone()));
             }
         }
     }
-    let stops: Vec<Value> = stops.into_iter().map(|((name, ..), (x, y, calls))| json!({ "name": name, "x": x, "y": y, "calls": calls })).collect();
+    let stops: Vec<Value> = stops.into_iter().map(|((name, id, _), (x, y, calls))| json!({ "name": name, "id": id, "x": x, "y": y, "calls": calls })).collect();
     let lines: Vec<Value> = lines
         .iter()
         .map(|l| {

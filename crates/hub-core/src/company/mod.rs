@@ -33,6 +33,7 @@ pub mod autopilot;
 pub mod bus_contracts;
 pub mod career;
 pub mod clock;
+pub mod divert;
 // (Omsi-Hub: a company as one cloud save, docs/omsihub/ONLINE.md)
 pub mod cloud;
 pub mod complaints;

@@ -128,7 +128,7 @@ function NetMap({ v, ctl }) {
  * way round. */
 function Diversions({ d }) {
   const f = d.form;
-  const blank = { from: f.today, until: '', lines: [], closed: [], via: '', note: '' };
+  const blank = { from: f.today, until: '', lines: [], closed: [], closed_ids: [], replacements: [], via: '', note: '' };
   const [x, setX] = useState(blank);
   const [picking, setPicking] = useState(false);
   const [found, setFound] = useState([]);
@@ -165,9 +165,19 @@ function Diversions({ d }) {
       <span style="flex:1"></span>
       <button type="button" class="co-pgb-op-way best" onClick=${add}><${Icon} name="add" size=${14} /><span>${f.add}</span></button>
     </div>
-    ${picking && html`<${DiversionMap} closed=${x.closed} cancel=${() => setPicking(false)}
-      done=${(closed, lines) => { set({ closed, lines: lines.map((l) => l.name) }); setFound(lines); setPicking(false); }} />`}
+    ${picking && html`<${DiversionMap} value=${x} cancel=${() => setPicking(false)}
+      done=${(picked, lines) => { set(picked); setFound(lines); setPicking(false); }} />`}
   </${Card}>`;
+}
+
+/** The diversions' own page in the menu. */
+export function DiversionsPage() {
+  const v = useView('ops');
+  if (!v?.title) return html`<div class="co-pgb"></div>`;
+  const busy = v.reading || v.error || v.idle;
+  return html`<div class="co-pgb co-pgb-ops"><div class="co-pgb-stack">
+    ${v.diversions ? html`<${Diversions} d=${v.diversions} />` : html`<${Empty} icon="alt_route" text=${busy || ''} />`}
+  </div></div>`;
 }
 
 export function OpsPage() {
@@ -220,7 +230,6 @@ export function OpsPage() {
         </${Card}>
         <${NetMap} v=${v} ctl=${ctl} />
       </div>`}
-      ${v.diversions && html`<${Diversions} d=${v.diversions} />`}
       ${v.done?.length > 0 && html`<${Card} icon="history" title=${v.caps.done}>
         ${v.done.map((d) => html`<div class="co-ops-done"><span class="time">${d.time}</span><span class="cut">${d.text}</span></div>`)}
       </${Card}>`}
