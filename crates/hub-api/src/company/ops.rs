@@ -791,7 +791,11 @@ pub fn act(s: &mut Session, what: &str, args: &Value) -> Option<Result<Value, St
                 from: text("from"),
                 until: text("until"),
                 lines,
-                closed: text("closed").split([',', ';', '\n']).map(str::to_string).collect(),
+                // (the stops picked on the map come as a list: a name may hold a comma)
+                closed: match args.get("closed").and_then(Value::as_array) {
+                    Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+                    None => text("closed").split([',', ';', '\n']).map(str::to_string).collect(),
+                },
                 via: text("via"),
                 note: text("note"),
                 ..Default::default()

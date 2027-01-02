@@ -202,6 +202,57 @@ pub fn roads(_args: &Value, _p: &dyn Platform) -> Answer {
     Ok(v)
 }
 
+/// The map the stops of a diversion are picked on: the roads, every bus line's routes (the
+/// company's and the others') and the stops with the lines calling at each.
+pub fn diversion_map() -> Answer {
+    let ask = super::super::with(|s| {
+        let c = s.company.clone()?;
+        let lines: Vec<core::LineInfo> = s.map_lines()?.iter().filter(|l| l.user_allowed || l.ai_bus).cloned().collect();
+        Some((c, lines))
+    });
+    let Some((c, lines)) = ask else { return Ok(json!({ "reading": true })) };
+    let global = hub_core::paths::resolve_content(&c.map).filter(|p| p.is_file()).ok_or_else(|| format!("The map {} is not there", c.map))?;
+    let mut names: Vec<String> = lines.iter().flat_map(|l| l.tours.iter().flat_map(|t| t.trips.iter().map(|t| t.name.clone()))).collect();
+    names.sort();
+    names.dedup();
+    let mut v = crate::content::mapview::fleet_export(&c.map, &global, &c.date, &names, 1.0);
+    let tracks: HashMap<String, Value> = v.get("tracks").and_then(Value::as_array).into_iter().flatten().filter_map(|t| Some((t.get("name")?.as_str()?.to_string(), t.clone()))).collect();
+    // (a stop's place, by its name and where it is: each side of the road has its own)
+    let mut stops: std::collections::BTreeMap<(String, i64, i64), (f64, f64, std::collections::BTreeSet<(String, String)>)> = Default::default();
+    let mut routes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for l in &lines {
+        for trip in l.tours.iter().flat_map(|t| t.trips.iter()) {
+            if !seen.insert((l.name.clone(), trip.name.clone())) {
+                continue;
+            }
+            let Some(track) = tracks.get(&trip.name) else { continue };
+            routes.push(json!({ "line": l.name, "p": track.get("p") }));
+            let places = track.get("stops").and_then(Value::as_array);
+            for (stop, place) in trip.stops.iter().zip(places.into_iter().flatten()) {
+                let (Some(x), Some(y)) = (place.get(0).and_then(Value::as_f64), place.get(1).and_then(Value::as_f64)) else { continue };
+                let entry = stops.entry((stop.name.clone(), (x / 5.0).round() as i64, (y / 5.0).round() as i64)).or_insert((x, y, Default::default()));
+                entry.2.insert((l.name.clone(), trip.terminus.clone()));
+            }
+        }
+    }
+    let stops: Vec<Value> = stops.into_iter().map(|((name, ..), (x, y, calls))| json!({ "name": name, "x": x, "y": y, "calls": calls })).collect();
+    let lines: Vec<Value> = lines
+        .iter()
+        .map(|l| {
+            let own = c.lines.iter().find(|x| x.name.eq_ignore_ascii_case(&l.name));
+            json!({ "name": l.name, "number": own.map_or(l.name.as_str(), |x| x.number.as_str()), "ours": own.is_some() })
+        })
+        .collect();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("tracks");
+    }
+    v["routes"] = json!(routes);
+    v["stops"] = json!(stops);
+    v["lines"] = json!(lines);
+    Ok(v)
+}
+
 /// Keep the routes read for the buses (`map::build`); answers the lines as the map draws them:
 /// each trip's route once, in its line's colour.
 fn keep(s: &Session, c: &Company, lines: &[core::LineInfo], routes: HashMap<String, (Vec<fm::P>, Vec<Option<fm::P>>)>, origin: Option<[f64; 2]>) -> Vec<Value> {

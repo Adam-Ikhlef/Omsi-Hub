@@ -118,6 +118,7 @@ pub fn call(cmd: &str, args: &Value, p: &dyn Platform) -> Option<Answer> {
         "co_more_act" => with(|s| act(s, args)),
         // (the map's roads read: the session is not held meanwhile)
         "co_more_map" => fleetmap::roads(args, p),
+        "co_more_divmap" => fleetmap::diversion_map(),
         _ => return None,
     })
 }

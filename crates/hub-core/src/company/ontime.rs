@@ -442,9 +442,7 @@ pub fn add_diversion(c: &mut Company, d: Diversion) -> Result<u64, &'static str>
     if closed.is_empty() && d.via.trim().is_empty() {
         return Err("Name the stops closed or the way round.");
     }
-    if d.lines.iter().any(|l| !c.lines.iter().any(|x| same(&x.name, l))) {
-        return Err("The company does not run that line.");
-    }
+    // (any line of the map: a closed road is closed for the others too)
     let today = dates::parse(&c.date).unwrap_or(from);
     c.ontime.diversions.retain(|x| dates::parse(x.last()).is_some_and(|l| l + KEPT_DAYS >= today));
     c.ontime.next_id += 1;

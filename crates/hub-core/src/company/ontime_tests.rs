@@ -147,7 +147,6 @@ fn a_diversion_of_the_day_closes_its_stops_and_slows_its_line() {
     assert!(add_diversion(&mut c, Diversion { from: "soon".into(), closed: vec!["Rathaus".into()], ..Default::default() }).is_err());
     assert!(add_diversion(&mut c, Diversion { from: today.clone(), ..Default::default() }).is_err(), "nothing closed, no way round");
     assert!(add_diversion(&mut c, Diversion { from: today.clone(), until: "2024-03-01".into(), via: "x".into(), ..Default::default() }).is_err());
-    assert!(add_diversion(&mut c, Diversion { from: today.clone(), lines: vec!["Linie9".into()], via: "x".into(), ..Default::default() }).is_err());
     // the Rathaus closed on line 5 for three days, round by the Bahnhofstraße
     let id = add_diversion(
         &mut c,
